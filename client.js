@@ -280,9 +280,9 @@ window.__ModuleLoader__.load({
       fillFromVault: '从保险箱选择',
       vaultUnavailable: '未安装凭据保险箱插件，或保险箱中没有账号类凭据。',
       vaultPickTitle: '从凭据保险箱选择授权码',
-      vaultPickHint: '以下是保险箱中的账号凭据，选择一个用其密码/授权码填入。',
-      vaultPickEmpty: '保险箱中没有可用的账号凭据。',
-      vaultPickError: '读取保险箱失败，请确认保险箱插件已启用。',
+      vaultPickHint: '选择下方任意一个已授权给邮件插件的凭据，用其密码/授权码填入。若列表为空，请先在保险箱里给该凭据添加 dsh-mail 访问权限。',
+      vaultPickEmpty: '保险箱里没有授权给「邮件」插件的凭据。请在保险箱中编辑该凭据 →「可访问插件」→ 添加 dsh-mail，保存后重新打开此列表（必要时重启保险箱插件）。',
+      vaultPickError: '读取保险箱失败：',
       vaultPickLoading: '正在读取…',
       confirmDelete: '确定删除此账号吗？',
       rename: '重命名',
@@ -443,9 +443,9 @@ window.__ModuleLoader__.load({
       fillFromVault: 'Fill from vault',
       vaultUnavailable: 'Credential vault plugin not installed, or no account credentials in it.',
       vaultPickTitle: 'Choose app password from vault',
-      vaultPickHint: 'These are the account credentials in your vault. Pick one to fill its password / app code.',
-      vaultPickEmpty: 'No account credentials found in the vault.',
-      vaultPickError: 'Failed to read the vault. Make sure the vault plugin is enabled.',
+      vaultPickHint: 'Pick any credential below that grants access to the Mail plugin; its password / app code will be filled in. If the list is empty, first grant the credential dsh-mail access in the vault.',
+      vaultPickEmpty: 'No vault credential grants access to the Mail plugin. In the vault, edit the credential → "Accessible plugins" → add dsh-mail, save, then reopen this list (restart the vault plugin if needed).',
+      vaultPickError: 'Failed to read the vault: ',
       vaultPickLoading: 'Reading…',
       confirmDelete: 'Delete this account?',
       rename: 'Rename',
@@ -1341,15 +1341,22 @@ window.__ModuleLoader__.load({
       const [vaultOpen, setVaultOpen] = useState(false);
       const [vaultEntries, setVaultEntries] = useState(null);
       const [vaultBusy, setVaultBusy] = useState(false);
+      const [vaultError, setVaultError] = useState('');
       async function openVaultPicker() {
         setVaultOpen(true);
         setVaultEntries(null);
+        setVaultError('');
         setVaultBusy(true);
         try {
-          const list = await vaultClientRef.current.query({ category: 'account', limit: 100 });
+          // Query ALL categories: a credential is only returned when it grants
+          // dsh-mail access, so broadening this cannot expose ungranted secrets.
+          // Filtering to 'account' hid perfectly valid grants saved under other
+          // categories (e.g. an app password stored as 'other').
+          const list = await vaultClientRef.current.query({ category: 'all', limit: 100 });
           setVaultEntries(list);
         } catch (e) {
           setVaultEntries([]);
+          setVaultError((e && e.message) ? e.message : String(e));
         } finally {
           setVaultBusy(false);
         }
@@ -2212,6 +2219,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dsh-mail-modal-body' },
               h('div', { className: 'dsh-mail-hint' }, t('vaultPickHint')),
               vaultBusy ? h('div', { className: 'dsh-mail-hint' }, t('vaultPickLoading'))
+                : vaultError ? h('div', { className: 'dsh-mail-hint' }, t('vaultPickError') + vaultError)
                 : (vaultEntries && vaultEntries.length === 0) ? h('div', { className: 'dsh-mail-hint' }, t('vaultPickEmpty'))
                 : (vaultEntries || []).map(entry =>
                     h('button', {
