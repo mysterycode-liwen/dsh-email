@@ -347,6 +347,34 @@ async function handleRequest(ctx, request) {
           folder: body.folder || 'INBOX',
         }));
       }
+      case 'deleteSentMessage': {
+        const id = String(body.id || '');
+        const uid = String(body.uid || '');
+        const folder = String(body.folder || '');
+        const itemId = String(body.itemId || '');
+        // Remove from the offline outbox mirror first. This is the authoritative
+        // copy when Sent falls back to cache (no server UID) and also keeps a
+        // later failed Sent-folder read from resurrecting a deleted message.
+        let pruned = false;
+        try {
+          const store = await readData(ctx, outboxKey(id), { sent: [] });
+          const list = Array.isArray(store.sent)
+            ? store.sent.filter(m => String(m.id) !== itemId)
+            : [];
+          pruned = list.length !== (Array.isArray(store.sent) ? store.sent.length : 0);
+          await writeData(ctx, outboxKey(id), { sent: list });
+        } catch {}
+        // If this row maps to a real IMAP message, delete it on the server too.
+        if (uid && folder) {
+          const payload = await getAccountPayload(ctx, id);
+          return json(await runBridge('deleteMessage', {
+            account: bridgeAccount(payload),
+            uid,
+            folder,
+          }));
+        }
+        return json({ ok: true, localOnly: true, pruned });
+      }
       case 'getAttachment': {
         const payload = await getAccountPayload(ctx, String(body.id || ''));
         return json(await runBridge('getAttachment', {

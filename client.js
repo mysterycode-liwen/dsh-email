@@ -284,6 +284,7 @@ window.__ModuleLoader__.load({
       vaultPickEmpty: '保险箱里没有授权给「邮件」插件的凭据。请在保险箱中编辑该凭据 →「可访问插件」→ 添加 dsh-mail，保存后重新打开此列表（必要时重启保险箱插件）。',
       vaultPickError: '读取保险箱失败：',
       vaultPickLoading: '正在读取…',
+      confirmTitle: '请确认',
       confirmDelete: '确定删除此账号吗？',
       confirmDeleteMail: '确定永久删除这封邮件吗？此操作不可恢复。',
       deleteMail: '删除邮件',
@@ -451,6 +452,7 @@ window.__ModuleLoader__.load({
       vaultPickEmpty: 'No vault credential grants access to the Mail plugin. In the vault, edit the credential → "Accessible plugins" → add dsh-mail, save, then reopen this list (restart the vault plugin if needed).',
       vaultPickError: 'Failed to read the vault: ',
       vaultPickLoading: 'Reading…',
+      confirmTitle: 'Please confirm',
       confirmDelete: 'Delete this account?',
       confirmDeleteMail: 'Permanently delete this message? This cannot be undone.',
       deleteMail: 'Delete mail',
@@ -726,6 +728,9 @@ window.__ModuleLoader__.load({
       '.dsh-mail-hint { color:var(--dsw-alias-label-secondary); font-size:12px; line-height:1.6; margin-bottom:10px; }',
       '.dsh-mail-vault-opt { display:flex; flex-direction:column; align-items:flex-start; gap:2px; width:100%; text-align:left; padding:10px 12px; border:1px solid var(--dsw-alias-border-l2); border-radius:9px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); cursor:pointer; margin-top:8px; }',
       '.dsh-mail-vault-opt:hover { border-color:var(--dsw-alias-brand-primary); filter:brightness(.98); }',
+      '.dsh-mail-confirm { max-width:400px; }',
+      '.dsh-mail-confirm-msg { font-size:13px; line-height:1.7; color:var(--dsw-alias-label-primary); }',
+      '.dsh-mail-confirm-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:20px; }',
     ].join('\n');
 
     const PRESETS = {
@@ -1077,18 +1082,30 @@ window.__ModuleLoader__.load({
             const uids = md.messages.map(m => String(m.uid));
             const prev = NOTIFY.baselines[acc.id];
             NOTIFY.baselines[acc.id] = uids;
+            // A UID can enter the top-N window without being a new arrival:
+            // deleting or moving an older mail shifts the window and pulls a
+            // stale message in. Only announce a never-before-seen UID when its
+            // Date header is also recent, so deletes/folder changes never fire
+            // a false 'new mail' broadcast with the wrong sender and count.
+            const freshnessMs = Math.max(
+              RECENT_MAIL_MS, (NOTIFY.settings.notifyInterval || 60) * 1000 * 2
+            );
+            const isRecent = (m) => {
+              if (!m || !m.date) return false;
+              const ts = Date.parse(m.date);
+              return !isNaN(ts) && (now - ts) >= -60000 && (now - ts) <= freshnessMs;
+            };
             let fresh = [];
             if (!prev) {
               // First observation: normally seed only, but a mail that arrived
               // during a restart (unread + recent Date header) must still alert.
-              fresh = md.messages.filter(m =>
-                m && m.seen === false && m.date &&
-                (now - Date.parse(m.date)) >= 0 &&
-                (now - Date.parse(m.date)) <= RECENT_MAIL_MS
-              );
+              fresh = md.messages.filter(m => m && m.seen === false && isRecent(m));
             } else {
               const prevSet = new Set(prev);
-              fresh = md.messages.filter(m => !prevSet.has(String(m.uid)));
+              // Only a recent + still-unseen message counts as a genuine new
+              // arrival. A read message entering the window (deleted/moved
+              // mail, or a different SEARCH order) must not trigger a broadcast.
+              fresh = md.messages.filter(m => !prevSet.has(String(m.uid)) && m.seen === false && isRecent(m));
             }
             if (fresh.length > 0) {
               const res = await deliverAlert(
@@ -1263,7 +1280,7 @@ window.__ModuleLoader__.load({
         const s = String(raw || '').replace(/<.*>/, '').trim();
         return s || t('notifyUnknownSender');
       }
-      if (addr.name) return addr.name.trim();
+      if (addr.name && addr.name.indexOf('@') < 0) return addr.name.trim();
       const contact = (PERSIST.contacts || []).find(c => String(c.email || '').trim().toLowerCase() === addr.email);
       if (contact && contact.name) return String(contact.name).trim();
       return addr.email.split('@')[0] || t('notifyUnknownSender');
@@ -1383,6 +1400,9 @@ window.__ModuleLoader__.load({
       const [vaultEntries, setVaultEntries] = useState(null);
       const [vaultBusy, setVaultBusy] = useState(false);
       const [vaultError, setVaultError] = useState('');
+      // In-app confirm dialog (replaces the ugly native window.confirm).
+      const [confirm, setConfirm] = useState(null); // { title, message, action }
+      function askConfirm(title, message, action) { setConfirm({ title, message, action }); }
       async function openVaultPicker() {
         setVaultOpen(true);
         setVaultEntries(null);
@@ -1711,8 +1731,11 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function deleteAccount(id) {
-        if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('confirmDelete'))) return;
+      function deleteAccount(id) {
+        askConfirm(t('confirmTitle'), t('confirmDelete'), () => void performDeleteAccount(id));
+      }
+
+      async function performDeleteAccount(id) {
         setBusy(true);
         try {
           await rpc('deleteAccount', { id });
@@ -1750,11 +1773,14 @@ window.__ModuleLoader__.load({
       // Permanently delete a message from the server (UID + folder). The row
       // and the per-account cache are updated locally so the list refreshes
       // instantly, and the detail view returns to the inbox.
-      async function deleteMessage(msg) {
+      function deleteMessage(msg) {
         if (!msg) return;
         const uid = typeof msg === 'object' ? msg.uid : msg;
         const folder = (typeof msg === 'object' && msg.folder) ? msg.folder : 'INBOX';
-        if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('confirmDeleteMail'))) return;
+        askConfirm(t('confirmTitle'), t('confirmDeleteMail'), () => void performDeleteMessage(uid, folder));
+      }
+
+      async function performDeleteMessage(uid, folder) {
         setBusy(true);
         try {
           await rpc('deleteMessage', { id: activeId, uid, folder });
@@ -1766,6 +1792,30 @@ window.__ModuleLoader__.load({
           BADGE.clear();
           notify('success', t('mailDeleted'));
           setView('inbox');
+        } catch (e) {
+          reportError(e);
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      // Delete one message from the Sent/outbox list. Sent rows carry the real
+      // IMAP uid+folder, so the same bridge op used for inbox mail works here;
+      // the dedicated host op also prunes the local outbox mirror.
+      function deleteSentMessage(msg) {
+        if (!msg) return;
+        const uid = typeof msg === 'object' ? (msg.uid || '') : String(msg);
+        const folder = (typeof msg === 'object' && msg.folder) ? msg.folder : '';
+        askConfirm(t('confirmTitle'), t('confirmDeleteMail'), () => void performDeleteSentMessage(msg, uid, folder));
+      }
+
+      async function performDeleteSentMessage(msg, uid, folder) {
+        setBusy(true);
+        try {
+          await rpc('deleteSentMessage', { id: activeId, uid, folder, itemId: msg.id });
+          setSent(prev => (prev || []).filter(m => String(m.id) !== String(msg.id)));
+          setSentDetail(null);
+          notify('success', t('mailDeleted'));
         } catch (e) {
           reportError(e);
         } finally {
@@ -2121,7 +2171,14 @@ window.__ModuleLoader__.load({
                         disabled: busy,
                         title: t('addRecipient'),
                       }, h(Ico, { name: contactKnown(parseAddress(sentDetail.to).email) ? 'check' : 'plus', size: 14 }), t('addRecipient'))
-                    : null
+                    : null,
+                  h('button', {
+                    className: 'dsh-mail-btn dsh-mail-btn-danger',
+                    'data-testid': 'delete-sent-detail',
+                    onClick: () => deleteSentMessage(sentDetail),
+                    disabled: busy,
+                    title: t('deleteMail'),
+                  }, h(Ico, { name: 'trash', size: 14 }), t('deleteMail'))
                 ),
                 h('div', { className: 'dsh-mail-detailmeta' }, t('to') + ': ' + (sentDetail.to || '') + ' · ' + fmtDate(sentDetail.date))
               ),
@@ -2156,7 +2213,15 @@ window.__ModuleLoader__.load({
                         ),
                         h('div', { className: 'dsh-mail-subject' }, m.subject || t('noSubject')),
                         h('div', { className: 'dsh-mail-preview' }, m.body || '')
-                      )
+                      ),
+                      h('button', {
+                        className: 'dsh-mail-btn dsh-mail-iconbtn dsh-mail-btn-danger dsh-mail-rowdel',
+                        type: 'button',
+                        'data-testid': 'delete-sent-row',
+                        title: t('deleteMail'),
+                        onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); void deleteSentMessage(m); },
+                        disabled: busy,
+                      }, h(Ico, { name: 'trash', size: 14 }))
                     )
                   ))
             )
@@ -2318,6 +2383,23 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'dsh-mail-hint' }, entry.username || entry.provider || '')
                     )
                   )
+            )
+          )
+        ),
+
+        /* --------------------------- CONFIRM DIALOG ------------------------- */
+        confirm && h('div', { className: 'dsh-mail-modal-backdrop', onClick: () => setConfirm(null) },
+          h('div', { className: 'dsh-mail-modal dsh-mail-confirm', onClick: e => e.stopPropagation() },
+            h('div', { className: 'dsh-mail-modal-head' }, h('span', null, confirm.title)),
+            h('div', { className: 'dsh-mail-modal-body' },
+              h('div', { className: 'dsh-mail-confirm-msg' }, confirm.message),
+              h('div', { className: 'dsh-mail-confirm-actions' },
+                h('button', { className: 'dsh-mail-btn', onClick: () => setConfirm(null) }, t('cancel')),
+                h('button', {
+                  className: 'dsh-mail-btn dsh-mail-btn-danger',
+                  onClick: () => { const action = confirm.action; setConfirm(null); if (action) action(); },
+                }, t('delete'))
+              )
             )
           )
         ),
