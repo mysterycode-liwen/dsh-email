@@ -210,6 +210,10 @@ dsh plugin --profile desktop add link:$(pwd)
 
 ## 更新日志 / Changelog
 
+**1.3.5**
+
+- 新增：删除邮件——邮件列表每行与详情页均提供删除按钮（带二次确认），通过 IMAP `STORE +FLAGS (\Deleted)` + `EXPUNGE` 从服务器永久删除，删除后列表与缓存即时更新。
+
 **1.3.4**
 
 - 修复：语音播报按宠物实际显示模式选择发声端——从 `/config` 读取 `display`，网页端和桌面端同时存在（`both`）时默认用网页端；未知时依次尝试网页、桌面；`any` 仅作为无语音的气泡兜底。

@@ -1223,10 +1223,41 @@ def op_collect_and_sync_contacts(req):
             _imap_close(client)
 
 
+def op_delete_message(req):
+    """Permanently delete one message by UID (mark \\Deleted + EXPUNGE)."""
+    acc = req["account"]
+    uid = str(req["uid"])
+    folder = req.get("folder") or "INBOX"
+    try:
+        client = imap_connect(acc)
+    except Exception as exc:
+        return fail_result(exc)
+    try:
+        typ, _ = client.select('"%s"' % folder.replace('"', ""), readonly=False)
+        if typ != "OK":
+            return {"ok": False, "error": "选择文件夹失败：%s" % imap_data_text(_), "code": "folder"}
+        # Verify the UID still exists so a stale row doesn't silently "succeed".
+        typ, data = client.uid("FETCH", uid, "(UID)")
+        if typ != "OK" or not data or data[0] is None:
+            return {"ok": False, "error": "未找到这封邮件，它可能已被删除。", "code": "not_found"}
+        typ, data = client.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
+        if typ != "OK":
+            return {"ok": False, "error": "标记删除失败：%s" % imap_data_text(data), "code": "generic"}
+        typ, data = client.expunge()
+        if typ != "OK":
+            return {"ok": False, "error": "从服务器移除失败：%s" % imap_data_text(data), "code": "generic"}
+        return {"ok": True, "uid": uid}
+    except Exception as exc:
+        return fail_result(exc)
+    finally:
+        _imap_close(client)
+
+
 OPS = {
     "test": op_test,
     "listMessages": op_list_messages,
     "getMessage": op_get_message,
+    "deleteMessage": op_delete_message,
     "sendMessage": op_send_message,
     "getAttachment": op_get_attachment,
     "listSent": op_list_sent,

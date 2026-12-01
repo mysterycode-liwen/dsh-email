@@ -285,6 +285,10 @@ window.__ModuleLoader__.load({
       vaultPickError: '读取保险箱失败：',
       vaultPickLoading: '正在读取…',
       confirmDelete: '确定删除此账号吗？',
+      confirmDeleteMail: '确定永久删除这封邮件吗？此操作不可恢复。',
+      deleteMail: '删除邮件',
+      deleting: '删除中…',
+      mailDeleted: '邮件已删除。',
       rename: '重命名',
       renameHint: '名称只在本机显示，默认用邮箱前缀。',
       noSubject: '(无主题)',
@@ -448,6 +452,10 @@ window.__ModuleLoader__.load({
       vaultPickError: 'Failed to read the vault: ',
       vaultPickLoading: 'Reading…',
       confirmDelete: 'Delete this account?',
+      confirmDeleteMail: 'Permanently delete this message? This cannot be undone.',
+      deleteMail: 'Delete mail',
+      deleting: 'Deleting…',
+      mailDeleted: 'Message deleted.',
       rename: 'Rename',
       renameHint: 'The name is local to this machine; it defaults to the mailbox prefix.',
       noSubject: '(no subject)',
@@ -634,6 +642,8 @@ window.__ModuleLoader__.load({
       '.dsh-mail-row.is-unread:hover { background:color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, var(--dsw-alias-bg-layer-2)); }',
       '.dsh-mail-row.is-unread .dsh-mail-from, .dsh-mail-row.is-unread .dsh-mail-subject { color:var(--dsw-alias-label-primary); font-weight:650; }',
       '.dsh-mail-unread { width:7px; height:7px; margin-top:8px; flex:none; border-radius:50%; background:var(--dsw-alias-brand-primary); box-shadow:0 0 0 2px var(--dsw-alias-bg-base); }',
+      '.dsh-mail-rowdel { opacity:0; align-self:flex-start; margin-left:6px; padding:3px 5px; transition:opacity .15s ease; }',
+      '.dsh-mail-row:hover .dsh-mail-rowdel, .dsh-mail-rowdel:focus-visible { opacity:1; }',
       '.dsh-mail-read .dsh-mail-from, .dsh-mail-read .dsh-mail-subject { color:var(--dsw-alias-label-secondary); font-weight:400; }',
 
       /* cards / forms */
@@ -1752,6 +1762,32 @@ window.__ModuleLoader__.load({
         }
       }
 
+      // Permanently delete a message from the server (UID + folder). The row
+      // and the per-account cache are updated locally so the list refreshes
+      // instantly, and the detail view returns to the inbox.
+      async function deleteMessage(msg) {
+        if (!msg) return;
+        const uid = typeof msg === 'object' ? msg.uid : msg;
+        const folder = (typeof msg === 'object' && msg.folder) ? msg.folder : 'INBOX';
+        if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('confirmDeleteMail'))) return;
+        setBusy(true);
+        try {
+          await rpc('deleteMessage', { id: activeId, uid, folder });
+          const drop = (list) => (list || []).filter(m => String(m.uid) !== String(uid));
+          setMessages(prev => drop(prev));
+          setCache(prev => Object.assign({}, prev, { [activeId]: drop(prev[activeId]) }));
+          setDetail(null);
+          setTranslatedText(null);
+          BADGE.clear();
+          notify('success', t('mailDeleted'));
+          setView('inbox');
+        } catch (e) {
+          reportError(e);
+        } finally {
+          setBusy(false);
+        }
+      }
+
       // Translate the currently open message through the Host's `translate`
       // op. Prefer the plain-text part; fall back to stripping tags from the
       // sanitized HTML when the mail is HTML-only.
@@ -2071,6 +2107,14 @@ window.__ModuleLoader__.load({
                       h('div', { className: 'dsh-mail-subject' }, m.subject || t('noSubject')),
                       h('div', { className: 'dsh-mail-preview' }, m.snippet || '')
                     ),
+                    h('button', {
+                      className: 'dsh-mail-btn dsh-mail-iconbtn dsh-mail-btn-danger dsh-mail-rowdel',
+                      type: 'button',
+                      'data-testid': 'delete-mail-row',
+                      title: t('deleteMail'),
+                      onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); void deleteMessage(m); },
+                      disabled: busy,
+                    }, h(Ico, { name: 'trash', size: 14 })),
                     m.seen === false ? h('span', { className: 'dsh-mail-unread', title: t('inbox') }) : null
                   )
                 ))
@@ -2336,7 +2380,15 @@ window.__ModuleLoader__.load({
                       onClick: () => setTranslatedText(null),
                       title: t('translateShowOriginal'),
                     }, h(Ico, { name: 'back', size: 14 }), t('translateShowOriginal'))
-                  : null
+                  : null,
+                detail && h('button', {
+                  className: 'dsh-mail-btn dsh-mail-btn-danger',
+                  type: 'button',
+                  'data-testid': 'delete-mail',
+                  onClick: () => void deleteMessage(detail),
+                  disabled: busy,
+                  title: t('deleteMail'),
+                }, h(Ico, { name: 'trash', size: 14 }), t('deleteMail'))
               ),
               translatedText !== null
                 ? h('div', null,
