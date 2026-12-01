@@ -854,12 +854,49 @@ window.__ModuleLoader__.load({
       return null;
     }
 
+    // The pet's display mode is available from /config (each pet entry has
+    // `display`). Reading it lets us choose the correct voice surface
+    // deterministically instead of guessing with rejected POSTs.
+    async function petDisplay(petId) {
+      try {
+        const r = await fetch(PET_ROUTE + '/config', { cache: 'no-store' });
+        const cfg = await r.json();
+        if (cfg && typeof cfg === 'object') {
+          const pick = (pets) => {
+            if (!Array.isArray(pets)) return null;
+            const found = pets.find((p) => p && String(p.id) === String(petId));
+            return found && found.display ? String(found.display) : null;
+          };
+          // Shape 1: { <scope>: { pets: [{ id, display }] } }
+          for (const scope of Object.values(cfg)) {
+            const d = pick(scope && scope.pets);
+            if (d) return d;
+          }
+          // Shape 2: { pets: [...] } or { <petId>: { display } }
+          const d = pick(cfg.pets);
+          if (d) return d;
+          const direct = cfg[petId];
+          if (direct && direct.display) return String(direct.display);
+        }
+      } catch { /* config route unavailable */ }
+      return null;
+    }
+
+    // Map display mode to a concrete surface the pet will actually voice on.
+    // `any`/`both` write no voiceTo -> bubble without speech, so a concrete
+    // surface is mandatory. When the pet exists in BOTH web and desktop,
+    // prefer web (explicit product decision).
+    function voiceSurfaceFor(display) {
+      if (display === 'web' || display === 'both') return 'web';
+      if (display === 'desktop') return 'desktop';
+      return null;
+    }
+
     // Feed a speech bubble to the desktop pet. `speak:true` asks the pet to
-    // voice the line, but the pet only speaks when the request names a concrete
-    // surface that matches its display (it writes voiceTo=<surface>). `any`
-    // passes the display gate yet maps to no voice target -> bubble without
-    // speech. So try the concrete surfaces first (desktop preferred, matching
-    // the pet's own pickVoiceSurface) and keep `any` as bubble-only fallback.
+    // voice the line, but it only speaks when the request names a concrete
+    // surface that matches its display (it writes voiceTo=<surface>). Choose
+    // that surface from /config; if display is unknown, still try web first
+    // then desktop, and keep `any` as a bubble-only last resort.
     async function announceViaPet(text) {
       const petId = await resolvePetId();
       if (!petId) return false;
@@ -872,12 +909,14 @@ window.__ModuleLoader__.load({
         try { const d = await r.json(); ok = !!(d && d.ok); } catch { ok = r.ok; }
         return ok;
       };
+      const preferred = voiceSurfaceFor(await petDisplay(petId));
+      const order = [];
+      if (preferred) order.push(preferred);
+      for (const sfx of ['web', 'desktop']) if (!order.includes(sfx)) order.push(sfx);
       try {
-        // A concrete surface is required for the pet to actually speak.
-        // Display mode is not exposed by /state, so probe both; the wrong
-        // one is rejected with pet-not-displayed and costs one small POST.
-        if (await post('desktop')) return true;
-        if (await post('web')) return true;
+        for (const surface of order) {
+          if (await post(surface)) return true;
+        }
         if (await post('any')) return true; // last resort: bubble only, no voice
       } catch { /* fall through */ }
       NOTIFY.petId = null; // force re-resolve next time (pet may have changed)
