@@ -855,8 +855,11 @@ window.__ModuleLoader__.load({
     }
 
     // Feed a speech bubble to the desktop pet. `speak:true` asks the pet to
-    // voice the line; surface=web works for the common web-displayed pet and
-    // we fall back to `any` (bubble only) if the surface gate rejects us.
+    // voice the line, but the pet only speaks when the request names a concrete
+    // surface that matches its display (it writes voiceTo=<surface>). `any`
+    // passes the display gate yet maps to no voice target -> bubble without
+    // speech. So try the concrete surfaces first (desktop preferred, matching
+    // the pet's own pickVoiceSurface) and keep `any` as bubble-only fallback.
     async function announceViaPet(text) {
       const petId = await resolvePetId();
       if (!petId) return false;
@@ -870,8 +873,12 @@ window.__ModuleLoader__.load({
         return ok;
       };
       try {
+        // A concrete surface is required for the pet to actually speak.
+        // Display mode is not exposed by /state, so probe both; the wrong
+        // one is rejected with pet-not-displayed and costs one small POST.
+        if (await post('desktop')) return true;
         if (await post('web')) return true;
-        if (await post('any')) return true;
+        if (await post('any')) return true; // last resort: bubble only, no voice
       } catch { /* fall through */ }
       NOTIFY.petId = null; // force re-resolve next time (pet may have changed)
       return false;
@@ -1607,6 +1614,19 @@ window.__ModuleLoader__.load({
           loadMessages();
         }
       }, [activeId]);
+
+      // A new-mail event is missed whenever the panel is closed or sitting on
+      // another view: the listener is unmounted or onMailRef returns early.
+      // Returning to the inbox must therefore do a silent refresh, otherwise
+      // the stale list is shown even though mail arrived. Cached mail is put
+      // back first so the refresh never flashes an empty list.
+      useEffect(() => {
+        if (view === 'inbox' && activeId) {
+          const cached = cache[activeId];
+          if (cached && cached.length) setMessages(cached);
+          void loadMessages(false);
+        }
+      }, [view]);
 
       function applyPreset(preset) {
         const p = PRESETS[preset] || PRESETS.custom;
