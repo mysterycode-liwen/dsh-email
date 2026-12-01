@@ -370,7 +370,7 @@ window.__ModuleLoader__.load({
       notifyTestBody: '你有一封君莫笑发来的邮件请注意查收！',
       notifyTestTitleSystem: '新邮件通知测试',
       notifyTestBodySystem: '如果你在系统通知中心看到这条消息，说明新邮件通知已正常工作。',
-      notifyPetOk: '已让桌宠播报（请留意桌面桌宠）',
+      notifyPetOk: '语音播报已发出（请留意声音）',
       notifyPetNone: '未发现可用的桌宠，仅发送了系统通知',
       notifyMode: '通知方式',
       notifyModePet: '桌宠播报',
@@ -537,7 +537,7 @@ window.__ModuleLoader__.load({
       notifyTestBody: 'You have one new email from John — please check it!',
       notifyTestTitleSystem: 'New mail notification test',
       notifyTestBodySystem: 'If you see this message in your notification center, new mail notifications are working.',
-      notifyPetOk: 'Asked your desktop pet to announce it (watch the desktop)',
+      notifyPetOk: 'Voice announcement sent (listen for the audio)',
       notifyPetNone: 'No desktop pet available; only a system notification was sent',
       notifyMode: 'Notification mode',
       notifyModePet: 'Pet announcement',
@@ -864,73 +864,58 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    // The pet's display mode is available from /config (each pet entry has
-    // `display`). Reading it lets us choose the correct voice surface
-    // deterministically instead of guessing with rejected POSTs.
-    async function petDisplay(petId) {
+    // Direct voice: synthesise speech through the pet plugin's TTS endpoint and
+    // play the audio here, independently of the pet's display / surface routing.
+    // The old /broadcast + surface path silently dropped speech whenever the
+    // chosen surface had no live consumer (e.g. the web view was hidden), which
+    // is why some devices heard nothing. /voice/speak always returns audio and
+    // this webview is always present, so playback no longer depends on the pet's
+    // display mode. The plugin's configured voice is used (no `voice` field sent).
+    let activeVoiceAudio = null;
+    let activeVoiceUrl = null;
+    async function speakDirect(text) {
       try {
-        const r = await fetch(PET_ROUTE + '/config', { cache: 'no-store' });
-        const cfg = await r.json();
-        if (cfg && typeof cfg === 'object') {
-          const pick = (pets) => {
-            if (!Array.isArray(pets)) return null;
-            const found = pets.find((p) => p && String(p.id) === String(petId));
-            return found && found.display ? String(found.display) : null;
-          };
-          // Shape 1: { <scope>: { pets: [{ id, display }] } }
-          for (const scope of Object.values(cfg)) {
-            const d = pick(scope && scope.pets);
-            if (d) return d;
-          }
-          // Shape 2: { pets: [...] } or { <petId>: { display } }
-          const d = pick(cfg.pets);
-          if (d) return d;
-          const direct = cfg[petId];
-          if (direct && direct.display) return String(direct.display);
-        }
-      } catch { /* config route unavailable */ }
-      return null;
+        const r = await fetch(PET_ROUTE + '/voice/speak', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        if (!r.ok) return false;
+        if (!(r.headers.get('content-type') || '').includes('audio')) return false;
+        const blob = await r.blob();
+        // A newer announcement supersedes the one still playing.
+        if (activeVoiceAudio) { try { activeVoiceAudio.pause(); } catch { /* noop */ } }
+        if (activeVoiceUrl) { try { URL.revokeObjectURL(activeVoiceUrl); } catch { /* noop */ } }
+        activeVoiceUrl = URL.createObjectURL(blob);
+        const audio = new Audio(activeVoiceUrl);
+        activeVoiceAudio = audio;
+        await audio.play();
+        return true;
+      } catch { return false; }
     }
 
-    // Map display mode to a concrete surface the pet will actually voice on.
-    // `any`/`both` write no voiceTo -> bubble without speech, so a concrete
-    // surface is mandatory. When the pet exists in BOTH web and desktop,
-    // prefer web (explicit product decision).
-    function voiceSurfaceFor(display) {
-      if (display === 'web' || display === 'both') return 'web';
-      if (display === 'desktop') return 'desktop';
-      return null;
-    }
-
-    // Feed a speech bubble to the desktop pet. `speak:true` asks the pet to
-    // voice the line, but it only speaks when the request names a concrete
-    // surface that matches its display (it writes voiceTo=<surface>). Choose
-    // that surface from /config; if display is unknown, still try web first
-    // then desktop, and keep `any` as a bubble-only last resort.
-    async function announceViaPet(text) {
+    // Show a speech bubble on the pet without routing voice through it.
+    // surface=any always writes the say leaf (bubble) and needs no live consumer;
+    // speak:false keeps it silent so it never doubles the direct voice above.
+    async function showPetBubble(text) {
       const petId = await resolvePetId();
       if (!petId) return false;
-      const post = async (surface) => {
-        const body = { text, speak: true, anim: false, duration: 8000 };
-        const r = await fetch(PET_ROUTE + '/broadcast?pet=' + encodeURIComponent(petId) + '&surface=' + surface, {
+      try {
+        const body = { text, speak: false, anim: false, duration: 8000 };
+        const r = await fetch(PET_ROUTE + '/broadcast?pet=' + encodeURIComponent(petId) + '&surface=any', {
           method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
         });
         let ok = false;
         try { const d = await r.json(); ok = !!(d && d.ok); } catch { ok = r.ok; }
         return ok;
-      };
-      const preferred = voiceSurfaceFor(await petDisplay(petId));
-      const order = [];
-      if (preferred) order.push(preferred);
-      for (const sfx of ['web', 'desktop']) if (!order.includes(sfx)) order.push(sfx);
-      try {
-        for (const surface of order) {
-          if (await post(surface)) return true;
-        }
-        if (await post('any')) return true; // last resort: bubble only, no voice
-      } catch { /* fall through */ }
-      NOTIFY.petId = null; // force re-resolve next time (pet may have changed)
-      return false;
+      } catch { return false; }
+    }
+
+    // Voice is now independent of the pet's display mode: play TTS directly
+    // (always audible in this webview) and, separately, show the pet's bubble.
+    async function announceViaPet(text) {
+      const voiceOk = await speakDirect(text);
+      await showPetBubble(text);
+      return voiceOk;
     }
 
     function notifyPermission() {
