@@ -377,6 +377,9 @@ window.__ModuleLoader__.load({
       notifyModePet: '桌宠播报',
       notifyModeSystem: '系统通知（需浏览器权限）',
       notifyModeBoth: '桌宠播报 + 系统通知',
+      notifyModePetHint: '桌宠播报：通过桌宠语音直接读出「谁发来了几封邮件」，并在桌宠气泡显示提示。',
+      notifyModeSystemHint: '系统通知：在浏览器通知中心弹出提示，需要浏览器授权通知权限。',
+      notifyModeBothHint: '两者都要：既用桌宠语音播报，也弹出系统通知（需浏览器授权）。',
       notifyCheckNow: '立即检查新邮件',
       notifyChecking: '检查中…',
       notifyCheckDone: '检查完成：发现 {n} 封新邮件',
@@ -545,6 +548,9 @@ window.__ModuleLoader__.load({
       notifyModePet: 'Pet announcement',
       notifyModeSystem: 'System notification (needs browser permission)',
       notifyModeBoth: 'Pet announcement + system notification',
+      notifyModePetHint: 'Pet announcement: the desktop pet speaks who sent the mail and how many, and shows a speech bubble.',
+      notifyModeSystemHint: 'System notification: pops up in your browser notification center (needs permission).',
+      notifyModeBothHint: 'Both: the pet speaks the announcement and a system notification is also shown (needs permission).',
       notifyCheckNow: 'Check new mail now',
       notifyChecking: 'Checking…',
       notifyCheckDone: 'Check complete: {n} new message(s)',
@@ -1166,6 +1172,17 @@ window.__ModuleLoader__.load({
       flex: 'none', alignSelf: 'center', marginLeft: '4px',
       boxShadow: '0 0 0 2px var(--dsw-alias-bg-base)',
     };
+    function SectionIcon(props) {
+      const size = (props && props.size) || 16;
+      const active = !!(props && props.active);
+      return h('svg', { viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': true, style: { display: 'block' } },
+        h('path', {
+          fill: active ? 'var(--dsw-alias-brand-primary)' : 'currentColor',
+          d: 'M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm9 8.2L4.2 7h15.6L12 13.2zM4 8.3V17h16V8.3l-8 6.1-8-6.1z',
+        })
+      );
+    }
+
     function Icon(props) {
       const size = (props && props.size) || 20;
       const active = !!(props && props.active);
@@ -2602,9 +2619,16 @@ window.__ModuleLoader__.load({
       '.dsh-mail-set label { display:flex; align-items:center; gap:10px; cursor:pointer; font-size:14px; line-height:1.5; color:var(--dsw-alias-label-primary); }',
       '.dsh-mail-set label.dsh-mail-set-gap { margin-top:10px; }',
       '.dsh-mail-set input[type="checkbox"] { width:16px; height:16px; flex:none; accent-color:var(--dsw-alias-brand-primary); cursor:pointer; }',
-      '.dsh-mail-set input[type="number"], .dsh-mail-set select { width:84px; padding:5px 8px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-size:13px; font-family:inherit; transition:border-color .12s, box-shadow .12s; }',
-      '.dsh-mail-set input[type="number"]:focus, .dsh-mail-set select:focus { outline:none; border-color:var(--dsw-alias-brand-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); }',
+      '.dsh-mail-set input[type="number"] { width:84px; padding:5px 8px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-size:13px; font-family:inherit; transition:border-color .12s, box-shadow .12s; }',
+      '.dsh-mail-set input[type="number"]:focus { outline:none; border-color:var(--dsw-alias-brand-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); }',
       '.dsh-mail-set input:disabled, .dsh-mail-set select:disabled { opacity:.6; cursor:not-allowed; }',
+      '.dsh-mail-set .dsh-mail-set-field { display:flex; flex-direction:column; align-items:stretch; gap:6px; margin-top:12px; }',
+      '.dsh-mail-set .dsh-mail-set-selectwrap { position:relative; display:block; width:100%; }',
+      '.dsh-mail-set .dsh-mail-set-selectwrap::after { content:""; position:absolute; right:12px; top:50%; width:7px; height:7px; border-right:2px solid var(--dsw-alias-label-secondary); border-bottom:2px solid var(--dsw-alias-label-secondary); transform:translateY(-70%) rotate(45deg); pointer-events:none; }',
+      '.dsh-mail-set .dsh-mail-set-select { width:100%; min-width:0; appearance:none; -webkit-appearance:none; padding:9px 32px 9px 12px; border:1px solid var(--dsw-alias-border-l2); border-radius:10px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-size:13px; font-family:inherit; line-height:1.5; cursor:pointer; text-overflow:ellipsis; transition:border-color .12s, box-shadow .12s, background-color .12s; }',
+      '.dsh-mail-set .dsh-mail-set-select:hover:not(:disabled) { border-color:var(--dsw-alias-brand-primary); background:var(--dsw-alias-bg-layer-2); }',
+      '.dsh-mail-set .dsh-mail-set-select:focus { outline:none; border-color:var(--dsw-alias-brand-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); }',
+      '.dsh-mail-set .dsh-mail-set-select option { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-layer-1); }',
       '.dsh-mail-set .dsh-mail-set-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:6px 16px; border:1px solid var(--dsw-alias-border-l2); border-radius:9px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); font-size:13px; font-weight:600; font-family:inherit; cursor:pointer; transition:filter .15s, transform .08s, box-shadow .15s, border-color .15s; }',
       '.dsh-mail-set .dsh-mail-set-btn:hover:not(:disabled) { filter:brightness(.97); border-color:var(--dsw-alias-brand-primary); box-shadow:0 2px 8px rgba(0,0,0,.08); }',
       '.dsh-mail-set .dsh-mail-set-btn:active:not(:disabled) { transform:translateY(1px); box-shadow:inset 0 2px 5px rgba(0,0,0,.12); }',
@@ -2827,17 +2851,25 @@ window.__ModuleLoader__.load({
             onChange: (e) => setDraft({ ...draft, notifyInterval: Number(e && e.target && e.target.value) || 60 }),
           })
         ),
-        h('label', { htmlFor: 'settings-dsh-mail-mode', className: 'dsh-mail-set-gap' },
-          h('span', null, tr('notifyMode')),
-          h('select', {
-            id: 'settings-dsh-mail-mode',
-            value: draft.notifyMode || 'pet',
-            disabled: saving || !loaded,
-            onChange: (e) => setDraft({ ...draft, notifyMode: (e && e.target && e.target.value) || 'pet' }),
-          },
-            h('option', { value: 'pet' }, tr('notifyModePet')),
-            h('option', { value: 'system' }, tr('notifyModeSystem')),
-            h('option', { value: 'both' }, tr('notifyModeBoth'))
+        h('div', { className: 'dsh-mail-set-field' },
+          h('label', { htmlFor: 'settings-dsh-mail-mode' }, tr('notifyMode')),
+          h('div', { className: 'dsh-mail-set-selectwrap' },
+            h('select', {
+              id: 'settings-dsh-mail-mode',
+              className: 'dsh-mail-set-select',
+              value: draft.notifyMode || 'pet',
+              disabled: saving || !loaded,
+              onChange: (e) => setDraft({ ...draft, notifyMode: (e && e.target && e.target.value) || 'pet' }),
+            },
+              h('option', { value: 'pet' }, tr('notifyModePet')),
+              h('option', { value: 'system' }, tr('notifyModeSystem')),
+              h('option', { value: 'both' }, tr('notifyModeBoth'))
+            )
+          ),
+          h('p', { className: 'dsh-mail-set-note' },
+            tr((draft.notifyMode || 'pet') === 'system' ? 'notifyModeSystemHint'
+              : (draft.notifyMode || 'pet') === 'both' ? 'notifyModeBothHint'
+              : 'notifyModePetHint')
           )
         ),
 
@@ -2931,6 +2963,11 @@ window.__ModuleLoader__.load({
           label: () => t('settingsTitle'),
           locale: NS,
         }, MailSettingsSection));
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: NS,
+          order: 25,
+        }, SectionIcon));
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist', id: 'dsh-mail', order: 80,
           label: () => t('label'),

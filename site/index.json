@@ -27,6 +27,13 @@
       },
       "versions": [
         {
+          "version": "1.3.8",
+          "publishTimestamp": 1796165412,
+          "source": {
+            "type": "npm"
+          }
+        },
+        {
           "version": "1.3.7",
           "publishTimestamp": 1796135317,
           "source": {
