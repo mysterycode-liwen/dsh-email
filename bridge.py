@@ -1253,11 +1253,37 @@ def op_delete_message(req):
         _imap_close(client)
 
 
+def op_set_message_seen(req):
+    """Set or clear the \\Seen flag on one message by UID."""
+    acc = req["account"]
+    uid = str(req["uid"])
+    folder = req.get("folder") or "INBOX"
+    seen = bool(req.get("seen"))
+    try:
+        client = imap_connect(acc)
+    except Exception as exc:
+        return fail_result(exc)
+    try:
+        typ, _ = client.select('"%s"' % folder.replace('"', ""), readonly=False)
+        if typ != "OK":
+            return {"ok": False, "error": "选择文件夹失败：%s" % imap_data_text(_), "code": "folder"}
+        flag = "+FLAGS" if seen else "-FLAGS"
+        typ, data = client.uid("STORE", uid, flag, "(\\Seen)")
+        if typ != "OK":
+            return {"ok": False, "error": "设置已读状态失败：%s" % imap_data_text(data), "code": "generic"}
+        return {"ok": True, "uid": uid, "seen": seen}
+    except Exception as exc:
+        return fail_result(exc)
+    finally:
+        _imap_close(client)
+
+
 OPS = {
     "test": op_test,
     "listMessages": op_list_messages,
     "getMessage": op_get_message,
     "deleteMessage": op_delete_message,
+    "setMessageSeen": op_set_message_seen,
     "sendMessage": op_send_message,
     "getAttachment": op_get_attachment,
     "listSent": op_list_sent,

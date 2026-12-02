@@ -39,7 +39,9 @@ window.__ModuleLoader__.load({
      *   never auto-authorises: each session is one-time use and expires in 60s.
      *
      * USAGE
-     *   const vault = createVaultV1Client({ callerId: 'my-plugin-id' }); // REQUIRED for scoped reads
+     *   const vault = createVaultV1Client({ callerId: 'my-plugin-id', label: 'My Plugin' });
+     *   // callerId: REQUIRED for scoped reads. label: optional, shown in the vault picker.
+     *   // Creating the client auto-registers this plugin in the vault's target list.
      *   if (vault.isAvailable()) {
      *     const entries = await vault.query({ category: 'account', title: 'qq' });
      *     const secret = vault.secretOf(entries[0]);  // real password / key value
@@ -55,6 +57,23 @@ window.__ModuleLoader__.load({
       var callerId = typeof options.callerId === 'string' && options.callerId.trim() ? options.callerId.trim() : '';
       var win = options.window || (typeof window !== 'undefined' ? window : null);
       var BRIDGE_KEY = '@mysterycode-liwen/dsh-credential-vault/bridge/v1';
+      var REGISTRY_KEY = '@mysterycode-liwen/dsh-credential-vault/registry/v1';
+      // Announce this plugin to the vault's authorizable-target picker. Plain
+      // global bookkeeping, independent of whether the vault is installed, so
+      // no extra step and no vault release when a new plugin appears.
+      function selfRegister() {
+        try {
+          if (!win) return;
+          var g = win[REGISTRY_KEY];
+          if (!g || !Array.isArray(g.plugins)) { g = { version: 1, plugins: [] }; win[REGISTRY_KEY] = g; }
+          if (!callerId) return;
+          var label = (typeof options.label === 'string' && options.label.trim()) ? options.label.trim() : callerId;
+          for (var i = 0; i < g.plugins.length; i++) {
+            if (g.plugins[i] && g.plugins[i].id === callerId) return;
+          }
+          g.plugins.push({ id: callerId, label: label });
+        } catch (e) {}
+      }
     
       function cryptoObj() {
         return (win && win.crypto) || (typeof globalThis !== 'undefined' && globalThis.crypto) || null;
@@ -168,6 +187,7 @@ window.__ModuleLoader__.load({
         return '';
       }
     
+      selfRegister();
       return {
         version: 1,
         isAvailable: isAvailable,
@@ -290,6 +310,19 @@ window.__ModuleLoader__.load({
       deleteMail: '删除邮件',
       deleting: '删除中…',
       mailDeleted: '邮件已删除。',
+      batchMode: '批量操作',
+      batchExit: '退出批量',
+      batchSelectAll: '全选',
+      batchDeselectAll: '取消全选',
+      batchDelete: '删除所选',
+      batchMarkRead: '标为已读',
+      batchMarkUnread: '标为未读',
+      batchSelected: '已选 {n} 封',
+      batchConfirm: '确定永久删除选中的 {n} 封邮件吗？此操作不可恢复。',
+      batchDeleted: '已删除 {n} 封邮件。',
+      batchMarkedRead: '已将 {n} 封标为已读。',
+      batchMarkedUnread: '已将 {n} 封标为未读。',
+      batchFailed: '，{n} 封失败',
       rename: '重命名',
       renameHint: '名称只在本机显示，默认用邮箱前缀。',
       noSubject: '(无主题)',
@@ -461,6 +494,19 @@ window.__ModuleLoader__.load({
       deleteMail: 'Delete mail',
       deleting: 'Deleting…',
       mailDeleted: 'Message deleted.',
+      batchMode: 'Batch actions',
+      batchExit: 'Exit batch',
+      batchSelectAll: 'Select all',
+      batchDeselectAll: 'Deselect all',
+      batchDelete: 'Delete selected',
+      batchMarkRead: 'Mark as read',
+      batchMarkUnread: 'Mark as unread',
+      batchSelected: '{n} selected',
+      batchConfirm: 'Permanently delete {n} selected messages? This cannot be undone.',
+      batchDeleted: 'Deleted {n} messages.',
+      batchMarkedRead: 'Marked {n} messages as read.',
+      batchMarkedUnread: 'Marked {n} messages as unread.',
+      batchFailed: ', {n} failed',
       rename: 'Rename',
       renameHint: 'The name is local to this machine; it defaults to the mailbox prefix.',
       noSubject: '(no subject)',
@@ -737,6 +783,28 @@ window.__ModuleLoader__.load({
       '.dsh-mail-confirm { max-width:400px; }',
       '.dsh-mail-confirm-msg { font-size:13px; line-height:1.7; color:var(--dsw-alias-label-primary); }',
       '.dsh-mail-confirm-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:20px; }',
+
+      /* custom dropdown (native <select> popups do not render in the webview) */
+      '.dsh-mail-dropdown { position:relative; display:inline-flex; min-width:0; }',
+      '.dsh-mail-dropbtn { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; min-width:0; padding:7px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-size:12px; font-family:inherit; cursor:pointer; transition:border-color .12s, box-shadow .12s; }',
+      '.dsh-mail-dropbtn:hover:not(:disabled) { border-color:var(--dsw-alias-brand-primary); }',
+      '.dsh-mail-dropbtn.is-open { border-color:var(--dsw-alias-brand-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); }',
+      '.dsh-mail-dropbtn:disabled { opacity:.6; cursor:not-allowed; }',
+      '.dsh-mail-droplabel { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }',
+      '.dsh-mail-dropmenu { position:absolute; top:calc(100% + 5px); left:0; right:0; z-index:80; min-width:100%; max-height:280px; overflow:auto; padding:5px; border:1px solid var(--dsw-alias-border-l2); border-radius:10px; background:var(--dsw-alias-bg-layer-1); box-shadow:0 14px 40px rgba(0,0,0,.35); }',
+      '.dsh-mail-dropopt { display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; padding:9px 10px; border:0; border-radius:7px; background:transparent; color:var(--dsw-alias-label-primary); font-size:12.5px; font-family:inherit; text-align:left; cursor:pointer; }',
+      '.dsh-mail-dropopt:hover { background:var(--dsw-alias-bg-layer-2); }',
+      '.dsh-mail-dropopt.is-selected { color:var(--dsw-alias-brand-primary); font-weight:600; background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }',
+      '.dsh-mail-dropempty { padding:10px; font-size:12px; color:var(--dsw-alias-label-secondary); }',
+      '.dsh-mail-accountdrop { flex:1; max-width:320px; }',
+
+      /* batch delete */
+      '.dsh-mail-batchbar { display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-2); flex-wrap:wrap; }',
+      '.dsh-mail-batchcount { font-size:12px; color:var(--dsw-alias-label-secondary); margin-right:auto; }',
+      '.dsh-mail-rowcheck { width:18px; height:18px; flex:none; margin-top:2px; border:1.5px solid var(--dsw-alias-border-l2); border-radius:5px; display:grid; place-items:center; cursor:pointer; color:var(--dsw-alias-bg-base); transition:background .12s, border-color .12s; }',
+      '.dsh-mail-rowcheck:hover { border-color:var(--dsw-alias-brand-primary); }',
+      '.dsh-mail-rowcheck.is-checked { background:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); }',
+      '.dsh-mail-row.is-selected { background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); border-color:var(--dsw-alias-brand-primary); }',
     ].join('\n');
 
     const PRESETS = {
@@ -1244,6 +1312,7 @@ window.__ModuleLoader__.load({
       attach: 'M20 11.5l-8.2 8.2a4.5 4.5 0 0 1-6.4-6.4l8.5-8.5a3 3 0 0 1 4.3 4.3l-8.5 8.5a1.5 1.5 0 0 1-2.2-2.2l7.8-7.8',
       download: 'M12 4v11m0 0l-4-4m4 4l4-4M4 19h16',
       translate: 'M12.9 15L8 20l-4-5h3.1a7 7 0 0 0 1.4-4H4v-2h5.1A11 11 0 0 0 11 3h2c-.6 1.7-1.5 3.2-2.7 4.5A9 9 0 0 1 17 11h2.9l-4.3 4.3m-2-2.3c-.6-2.2-2-4-3.9-5.3A9 9 0 0 1 18 9',
+      down: 'M6 9l6 6 6-6',
     };
     function Ico(props) {
       // Rendered as a React component via h(Ico, { name, size }); the first
@@ -1254,6 +1323,59 @@ window.__ModuleLoader__.load({
         viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': true,
         style: { display: 'block', flex: 'none', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' },
       }, h('path', { d: ICONS[name] || ICONS.mail }));
+    }
+
+    // Native <select> option popups do not render inside the sandboxed DSH
+    // webview, so use a DOM-based dropdown that we fully control.
+    function Dropdown(props) {
+      const options = props.options || [];
+      const value = props.value;
+      const onChange = props.onChange;
+      const disabled = !!props.disabled;
+      const cls = props.className || '';
+      const [open, setOpen] = useState(false);
+      const rootRef = useRef(null);
+      const selected = options.find(o => o.value === value);
+      const label = selected ? selected.label : (props.placeholder || '');
+
+      useEffect(() => {
+        if (!open) return undefined;
+        function onDocMouse(e) {
+          if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false);
+        }
+        function onKey(e) { if (e && e.key === 'Escape') setOpen(false); }
+        document.addEventListener('mousedown', onDocMouse);
+        document.addEventListener('keydown', onKey);
+        return () => {
+          document.removeEventListener('mousedown', onDocMouse);
+          document.removeEventListener('keydown', onKey);
+        };
+      }, [open]);
+
+      return h('div', { className: 'dsh-mail-dropdown ' + cls, ref: rootRef },
+        h('button', {
+          type: 'button',
+          className: 'dsh-mail-dropbtn' + (open ? ' is-open' : ''),
+          disabled: disabled,
+          onClick: () => { if (!disabled) setOpen(v => !v); },
+          'aria-haspopup': 'listbox',
+          'aria-expanded': open ? 'true' : 'false',
+        },
+          h('span', { className: 'dsh-mail-droplabel' }, label),
+          h(Ico, { name: 'down', size: 14 })
+        ),
+        open ? h('div', { className: 'dsh-mail-dropmenu', role: 'listbox' },
+          options.length ? options.map(o => h('button', {
+            type: 'button',
+            key: o.value,
+            role: 'option',
+            'aria-selected': o.value === value ? 'true' : 'false',
+            className: 'dsh-mail-dropopt' + (o.value === value ? ' is-selected' : ''),
+            onClick: () => { setOpen(false); if (onChange) onChange(o.value); },
+          }, h('span', null, o.label), o.value === value ? h(Ico, { name: 'check', size: 14 }) : null))
+            : h('div', { className: 'dsh-mail-dropempty' }, props.emptyText || '')
+        ) : null
+      );
     }
 
     const AVATAR_COLORS = ['#6366f1', '#0891b2', '#059669', '#d97706', '#dc2626', '#7c3aed', '#0d9488', '#e11d48'];
@@ -1392,12 +1514,21 @@ window.__ModuleLoader__.load({
       const [accounts, setAccounts] = usePersistent('accounts', null);
       const [activeId, setActiveId] = usePersistent('activeId', '');
       const [view, setView] = usePersistent('view', 'inbox');
+      // Refs mirror the latest committed values so async replies can be
+      // discarded when the user switched accounts mid-request.
+      const activeIdRef = useRef(activeId);
+      activeIdRef.current = activeId;
+      const viewRef = useRef(view);
+      viewRef.current = view;
       const [inboxFilter, setInboxFilter] = usePersistent('inboxFilter', 'all');
+      const [batchMode, setBatchMode] = useState(false);
+      const [selectedUids, setSelectedUids] = useState([]);
       const [messages, setMessages] = usePersistent('messages', []);
       const [detail, setDetail] = usePersistent('detail', null);
       // Translated body for the currently open message. Kept out of PERSIST:
       // translations are disposable and never written to profile storage.
       const [translatedText, setTranslatedText] = useState(null);
+      const [translatedHtml, setTranslatedHtml] = useState(null);
       const [translating, setTranslating] = useState(false);
       const [busy, setBusy] = useState(false);
       const [loadingMessages, setLoadingMessages] = useState(false);
@@ -1562,6 +1693,16 @@ window.__ModuleLoader__.load({
         }
       }
 
+      function switchAccount(id) {
+        if (!id || id === activeId) return;
+        setBatchMode(false);
+        setSelectedUids([]);
+        // Invalidate per-view guards so the new account is fetched on every
+        // tab, even if the same account was visited earlier.
+        PERSIST.loadedIds = { inbox: '', sent: '', contacts: '' };
+        setActiveId(id);
+      }
+
       async function refreshAccounts() {
         try {
           const data = await rpc('listAccounts');
@@ -1587,7 +1728,8 @@ window.__ModuleLoader__.load({
           try {
             const data = await rpc('listMessages', { id, limit: 25 });
             const fresh = data.messages || [];
-            setMessages(fresh);
+            // Only the active account's reply may update the visible list.
+            if (activeIdRef.current === id) setMessages(fresh);
             setCache(prev => Object.assign({}, prev, { [id]: fresh }));
             return true;
           } catch (e) {
@@ -1615,7 +1757,7 @@ window.__ModuleLoader__.load({
         const promise = (async () => {
           try {
             const data = await rpc('sentMessages', { id });
-            setSent(data.sent || []);
+            if (activeIdRef.current === id) setSent(data.sent || []);
             return true;
           } catch (e) {
             reportError(e);
@@ -1643,7 +1785,7 @@ window.__ModuleLoader__.load({
         const promise = (async () => {
           try {
             const data = await rpc('listContacts', { id });
-            setContacts(data.contacts || []);
+            if (activeIdRef.current === id) setContacts(data.contacts || []);
             return true;
           } catch (e) {
             reportError(e);
@@ -1681,8 +1823,22 @@ window.__ModuleLoader__.load({
           setSent([]);
           setContacts([]);
           setDetail(null);
+          setTranslatedText(null);
+          setTranslatedHtml(null);
           PERSIST.loadedIds = { inbox: activeId, sent: '', contacts: '' };
-          loadMessages();
+          // Reload the list the user is actually looking at. The old code
+          // always loaded inbox, leaving Sent/Contacts showing the previous
+          // account until the user navigated away and back.
+          const currentView = viewRef.current;
+          if (currentView === 'sent') {
+            PERSIST.loadedIds.sent = activeId;
+            void loadSent();
+          } else if (currentView === 'contacts') {
+            PERSIST.loadedIds.contacts = activeId;
+            void loadContacts();
+          } else {
+            void loadMessages();
+          }
         }
       }, [activeId]);
 
@@ -1779,6 +1935,7 @@ window.__ModuleLoader__.load({
           const full = data.message || data;
           setDetail(Object.assign({}, full, { seen: true }));
           setTranslatedText(null);
+          setTranslatedHtml(null);
           setView('detail');
         } catch (e) {
           reportError(e);
@@ -1806,11 +1963,88 @@ window.__ModuleLoader__.load({
           setCache(prev => Object.assign({}, prev, { [activeId]: drop(prev[activeId]) }));
           setDetail(null);
           setTranslatedText(null);
+          setTranslatedHtml(null);
           BADGE.clear();
           notify('success', t('mailDeleted'));
           setView('inbox');
         } catch (e) {
           reportError(e);
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      function toggleSelect(uid) {
+        const key = String(uid);
+        setSelectedUids(prev => prev.indexOf(key) >= 0 ? prev.filter(u => u !== key) : prev.concat([key]));
+      }
+
+      function askDeleteSelected() {
+        const n = selectedUids.length;
+        if (!n) return;
+        askConfirm(t('confirmTitle'), t('batchConfirm').replace('{n}', String(n)), () => void performBatchDelete());
+      }
+
+      // Batch set the \Seen flag on every selected message. `seen` can be
+      // true (mark read) or false (mark unread); the bridge op persists it
+      // to the server so the state survives a reload.
+      async function performBatchMark(seen) {
+        const ids = selectedUids.slice();
+        if (!ids.length) return;
+        setBusy(true);
+        let ok = 0, failed = 0;
+        try {
+          for (const uid of ids) {
+            const m = (messages || []).find(x => String(x && x.uid) === String(uid));
+            const folder = (m && m.folder) ? m.folder : 'INBOX';
+            try {
+              await rpc('setMessageSeen', { id: activeId, uid, seen: !!seen, folder });
+              ok++;
+            } catch (e) { failed++; }
+          }
+          const changed = {};
+          ids.forEach(u => { changed[String(u)] = !!seen; });
+          const applySeen = list => (list || []).map(m =>
+            changed[String(m && m.uid)] === undefined ? m
+              : Object.assign({}, m, { seen: changed[String(m.uid)] }));
+          setMessages(prev => applySeen(prev));
+          setCache(prev => Object.assign({}, prev, { [activeId]: applySeen(prev[activeId]) }));
+          if (detail && changed[String(detail.uid)] !== undefined) {
+            setDetail(Object.assign({}, detail, { seen: changed[String(detail.uid)] }));
+          }
+          setSelectedUids([]);
+          setBatchMode(false);
+          notify('success', t(seen ? 'batchMarkedRead' : 'batchMarkedUnread').replace('{n}', String(ok)) + (failed ? t('batchFailed').replace('{n}', String(failed)) : ''));
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      async function performBatchDelete() {
+        const ids = selectedUids.slice();
+        if (!ids.length) return;
+        setBusy(true);
+        let ok = 0, failed = 0;
+        try {
+          // Delete sequentially: IMAP EXPUNGE is stateful and a single
+          // connection should handle one UID at a time.
+          for (const uid of ids) {
+            const m = (messages || []).find(x => String(x && x.uid) === String(uid));
+            const folder = (m && m.folder) ? m.folder : 'INBOX';
+            try {
+              await rpc('deleteMessage', { id: activeId, uid, folder });
+              ok++;
+            } catch (e) { failed++; }
+          }
+          const dropSet = {};
+          ids.forEach(u => { dropSet[String(u)] = true; });
+          const drop = list => (list || []).filter(m => !dropSet[String(m && m.uid)]);
+          setMessages(prev => drop(prev));
+          setCache(prev => Object.assign({}, prev, { [activeId]: drop(prev[activeId]) }));
+          setSelectedUids([]);
+          setBatchMode(false);
+          BADGE.clear();
+          notify('success', t('batchDeleted').replace('{n}', String(ok)) + (failed ? t('batchFailed').replace('{n}', String(failed)) : ''));
         } finally {
           setBusy(false);
         }
@@ -1845,18 +2079,11 @@ window.__ModuleLoader__.load({
       // sanitized HTML when the mail is HTML-only.
       async function translateMessage() {
         if (!detail || translating) return;
-        const source = typeof detail.body === 'string' && detail.body.trim()
-          ? detail.body
-          : htmlToText(detail.html);
-        if (!source.trim()) {
-          notify('error', t('translateFailed') + t('errGeneric'));
-          return;
-        }
         setTranslating(true);
-        try {
-          const data = await rpc('translate', { text: source, targetLanguage: 'zh-CN' });
-          setTranslatedText(String(data.text || ''));
-        } catch (e) {
+        // Private-use separator: machine translation preserves this token, so
+        // the translated text can be split back into the original text nodes.
+        const SEP = '\uE000';
+        const reportFailure = (e) => {
           const code = e && e.info && e.info.code;
           if (code === 'TRANSLATION_UNAVAILABLE') {
             notify('error', t('translateUnavailable'));
@@ -1865,6 +2092,56 @@ window.__ModuleLoader__.load({
           } else {
             notify('error', t('translateFailed') + (e && e.message ? e.message : t('errGeneric')));
           }
+        };
+        try {
+          // Translate ONLY the visible text nodes and keep every tag, attribute,
+          // inline style, image and link untouched. Translating a plain-text
+          // dump used to erase pictures, links, buttons and layout entirely.
+          const rawHtml = typeof detail.html === 'string' && detail.html.trim()
+            ? detail.html
+            : '';
+          if (rawHtml && typeof DOMParser !== 'undefined' && typeof NodeFilter !== 'undefined') {
+            const doc = new DOMParser().parseFromString(
+              '<div id="dsh-mail-root">' + rawHtml + '</div>', 'text/html');
+            const root = doc.getElementById('dsh-mail-root');
+            const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            const slots = [];
+            let node;
+            while ((node = walker.nextNode())) {
+              const value = node.nodeValue || '';
+              if (!value.trim()) continue;
+              slots.push({ node, text: value });
+            }
+            if (slots.length) {
+              const joined = slots.map(s => s.text).join(SEP);
+              const data = await rpc('translate', { text: joined, targetLanguage: 'zh-CN' });
+              const translated = String(data.text || '');
+              const parts = translated.split(SEP);
+              if (parts.length === slots.length) {
+                slots.forEach((s, i) => { s.node.nodeValue = parts[i]; });
+                setTranslatedHtml(root.innerHTML);
+                setTranslatedText(null);
+                return;
+              }
+              // Separator was altered by the service: never mis-align text into
+              // nodes. Fall back to a plain-text translation instead.
+              setTranslatedHtml(null);
+              setTranslatedText(translated.split(SEP).join(' '));
+              return;
+            }
+          }
+          const source = typeof detail.body === 'string' && detail.body.trim()
+            ? detail.body
+            : htmlToText(detail.html);
+          if (!source.trim()) {
+            notify('error', t('translateFailed') + t('errGeneric'));
+            return;
+          }
+          const data = await rpc('translate', { text: source, targetLanguage: 'zh-CN' });
+          setTranslatedHtml(null);
+          setTranslatedText(String(data.text || ''));
+        } catch (e) {
+          reportFailure(e);
         } finally {
           setTranslating(false);
         }
@@ -2110,8 +2387,12 @@ window.__ModuleLoader__.load({
         isList && view !== 'accounts' && h('div', { className: 'dsh-mail-accountbar' },
           h(Ico, { name: 'user', size: 15 }),
           accounts && accounts.length > 0
-            ? h('select', { className: 'dsh-mail-select', value: activeId, onChange: e => setActiveId(e.target.value) },
-              accounts.map(a => h('option', { key: a.id, value: a.id }, a.name + ' · ' + a.username)))
+            ? h(Dropdown, {
+                className: 'dsh-mail-accountdrop',
+                value: activeId,
+                onChange: id => switchAccount(id),
+                options: accounts.map(a => ({ value: a.id, label: a.name + ' · ' + a.username })),
+              })
             : h('span', { className: 'dsh-mail-hint' }, t('noAccounts')),
           h('span', { className: 'dsh-mail-spacer' }),
           h('button', {
@@ -2128,7 +2409,8 @@ window.__ModuleLoader__.load({
         view === 'inbox' && h('div', { className: 'dsh-mail-view' },
           !activeId
             ? h(Empty, { icon: 'user', title: t('accounts'), sub: t('noAccounts') })
-            : h('div', { className: 'dsh-mail-filterbar' }, filters.map(f =>
+            : h('div', { className: 'dsh-mail-filterbar' },
+              filters.map(f =>
                 h('button', {
                   key: f.key,
                   className: 'dsh-mail-filter' + (inboxFilter === f.key ? ' is-active' : ''),
@@ -2137,7 +2419,40 @@ window.__ModuleLoader__.load({
                   f.label,
                   h('span', { className: 'dsh-mail-filtercount' }, f.count)
                 )
-              )),
+              ),
+              // Standalone toggle — keep it OUTSIDE filters.map so it
+              // appears exactly once (and never nested in another button).
+              h('button', {
+                key: '__batch',
+                className: 'dsh-mail-filter dsh-mail-batchtoggle' + (batchMode ? ' is-active' : ''),
+                onClick: () => { setBatchMode(v => !v); setSelectedUids([]); },
+              }, batchMode ? t('batchExit') : t('batchMode'))
+            ),
+            batchMode ? h('div', { className: 'dsh-mail-batchbar' },
+              h('span', { className: 'dsh-mail-batchcount' }, t('batchSelected').replace('{n}', String(selectedUids.length))),
+              h('button', {
+                className: 'dsh-mail-btn',
+                onClick: () => {
+                  const all = filteredMessages.map(m => String(m.uid));
+                  setSelectedUids(prev => prev.length === all.length && all.every(u => prev.indexOf(u) >= 0) ? [] : all);
+                },
+              }, selectedUids.length === filteredMessages.length && filteredMessages.length > 0 ? t('batchDeselectAll') : t('batchSelectAll')),
+              h('button', {
+                className: 'dsh-mail-btn',
+                disabled: !selectedUids.length || busy,
+                onClick: () => void performBatchMark(true),
+              }, t('batchMarkRead')),
+              h('button', {
+                className: 'dsh-mail-btn',
+                disabled: !selectedUids.length || busy,
+                onClick: () => void performBatchMark(false),
+              }, t('batchMarkUnread')),
+              h('button', {
+                className: 'dsh-mail-btn dsh-mail-btn-danger',
+                disabled: !selectedUids.length || busy,
+                onClick: askDeleteSelected,
+              }, t('batchDelete'))
+            ) : null,
           !activeId
             ? null
             : (loadingMessages && messages.length === 0)
@@ -2147,9 +2462,13 @@ window.__ModuleLoader__.load({
                 : h('div', { className: 'dsh-mail-list' }, filteredMessages.map(m =>
                   h('div', {
                     key: m.uid,
-                    className: 'dsh-mail-row' + (m.seen === false ? ' is-unread' : ' dsh-mail-read'),
-                    onClick: () => openMessage(m),
+                    className: 'dsh-mail-row' + (m.seen === false ? ' is-unread' : ' dsh-mail-read') + (batchMode && selectedUids.indexOf(String(m.uid)) >= 0 ? ' is-selected' : ''),
+                    onClick: () => batchMode ? toggleSelect(m.uid) : openMessage(m),
                   },
+                    batchMode ? h('span', {
+                      className: 'dsh-mail-rowcheck' + (selectedUids.indexOf(String(m.uid)) >= 0 ? ' is-checked' : ''),
+                      onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); toggleSelect(m.uid); },
+                    }, selectedUids.indexOf(String(m.uid)) >= 0 ? h(Ico, { name: 'check', size: 12 }) : null) : null,
                     h('div', { className: 'dsh-mail-avatar', style: { background: avatarColor(m.from || m.subject) } }, avatarLetter(m.from || m.subject)),
                     h('div', { className: 'dsh-mail-rowmain' },
                       h('div', { className: 'dsh-mail-rowtop' },
@@ -2159,14 +2478,14 @@ window.__ModuleLoader__.load({
                       h('div', { className: 'dsh-mail-subject' }, m.subject || t('noSubject')),
                       h('div', { className: 'dsh-mail-preview' }, m.snippet || '')
                     ),
-                    h('button', {
+                    !batchMode ? h('button', {
                       className: 'dsh-mail-btn dsh-mail-iconbtn dsh-mail-btn-danger dsh-mail-rowdel',
                       type: 'button',
                       'data-testid': 'delete-mail-row',
                       title: t('deleteMail'),
                       onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); void deleteMessage(m); },
                       disabled: busy,
-                    }, h(Ico, { name: 'trash', size: 14 })),
+                    }, h(Ico, { name: 'trash', size: 14 })) : null,
                     m.seen === false ? h('span', { className: 'dsh-mail-unread', title: t('inbox') }) : null
                   )
                 ))
@@ -2315,7 +2634,7 @@ window.__ModuleLoader__.load({
                 : h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
                     h('button', { className: 'dsh-mail-btn', onClick: () => testAccount(a.id), disabled: busy }, h(Ico, { name: 'check', size: 14 }), t('test')),
                     h('button', { className: 'dsh-mail-btn', onClick: () => startRename(a), disabled: busy }, h(Ico, { name: 'compose', size: 14 }), t('rename')),
-                    h('button', { className: 'dsh-mail-btn', onClick: () => { setActiveId(a.id); navTo('inbox'); } }, h(Ico, { name: 'inbox', size: 14 }), t('inbox')),
+                    h('button', { className: 'dsh-mail-btn', onClick: () => { switchAccount(a.id); navTo('inbox'); } }, h(Ico, { name: 'inbox', size: 14 }), t('inbox')),
                     h('button', { className: 'dsh-mail-btn dsh-mail-btn-danger', onClick: () => deleteAccount(a.id), disabled: busy }, h(Ico, { name: 'trash', size: 14 }), t('delete'))
                   )
             )),
@@ -2457,11 +2776,11 @@ window.__ModuleLoader__.load({
                   h(Ico, { name: 'translate', size: 14 }),
                   translating ? t('translating') : t('translate')
                 ),
-                translatedText !== null
+                (translatedText !== null || translatedHtml !== null)
                   ? h('button', {
                       className: 'dsh-mail-btn',
                       type: 'button',
-                      onClick: () => setTranslatedText(null),
+                      onClick: () => { setTranslatedText(null); setTranslatedHtml(null); },
                       title: t('translateShowOriginal'),
                     }, h(Ico, { name: 'back', size: 14 }), t('translateShowOriginal'))
                   : null,
@@ -2474,7 +2793,7 @@ window.__ModuleLoader__.load({
                   title: t('deleteMail'),
                 }, h(Ico, { name: 'trash', size: 14 }), t('deleteMail'))
               ),
-              translatedText !== null
+              (translatedText !== null || translatedHtml !== null)
                 ? h('div', null,
                     h('div', {
                       className: 'dsh-mail-mailbody dsh-mail-translated',
@@ -2488,7 +2807,9 @@ window.__ModuleLoader__.load({
                       },
                     },
                       h('div', { className: 'dsh-mail-translatednotice' }, h(Ico, { name: 'translate', size: 13 }), t('translatedNotice')),
-                      h('div', { style: { whiteSpace: 'pre-wrap' } }, translatedText || t('noMessages'))
+                      translatedHtml !== null
+                        ? h('div', { dangerouslySetInnerHTML: { __html: translatedHtml } })
+                        : h('div', { style: { whiteSpace: 'pre-wrap' } }, translatedText || t('noMessages'))
                     ),
                     h('div', { style: { height: 14 } })
                   )
@@ -2623,6 +2944,8 @@ window.__ModuleLoader__.load({
       '.dsh-mail-set input[type="number"]:focus { outline:none; border-color:var(--dsw-alias-brand-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); }',
       '.dsh-mail-set input:disabled, .dsh-mail-set select:disabled { opacity:.6; cursor:not-allowed; }',
       '.dsh-mail-set .dsh-mail-set-field { display:flex; flex-direction:column; align-items:stretch; gap:6px; margin-top:12px; }',
+      '.dsh-mail-set .dsh-mail-set-drop { width:100%; max-width:320px; }',
+      '.dsh-mail-set .dsh-mail-set-drop .dsh-mail-dropbtn { padding:9px 12px; font-size:13px; border-radius:10px; }',
       '.dsh-mail-set .dsh-mail-set-selectwrap { position:relative; display:block; width:100%; }',
       '.dsh-mail-set .dsh-mail-set-selectwrap::after { content:""; position:absolute; right:12px; top:50%; width:7px; height:7px; border-right:2px solid var(--dsw-alias-label-secondary); border-bottom:2px solid var(--dsw-alias-label-secondary); transform:translateY(-70%) rotate(45deg); pointer-events:none; }',
       '.dsh-mail-set .dsh-mail-set-select { width:100%; min-width:0; appearance:none; -webkit-appearance:none; padding:9px 32px 9px 12px; border:1px solid var(--dsw-alias-border-l2); border-radius:10px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-size:13px; font-family:inherit; line-height:1.5; cursor:pointer; text-overflow:ellipsis; transition:border-color .12s, box-shadow .12s, background-color .12s; }',
@@ -2853,19 +3176,18 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'dsh-mail-set-field' },
           h('label', { htmlFor: 'settings-dsh-mail-mode' }, tr('notifyMode')),
-          h('div', { className: 'dsh-mail-set-selectwrap' },
-            h('select', {
-              id: 'settings-dsh-mail-mode',
-              className: 'dsh-mail-set-select',
-              value: draft.notifyMode || 'pet',
-              disabled: saving || !loaded,
-              onChange: (e) => setDraft({ ...draft, notifyMode: (e && e.target && e.target.value) || 'pet' }),
-            },
-              h('option', { value: 'pet' }, tr('notifyModePet')),
-              h('option', { value: 'system' }, tr('notifyModeSystem')),
-              h('option', { value: 'both' }, tr('notifyModeBoth'))
-            )
-          ),
+          h(Dropdown, {
+            id: 'settings-dsh-mail-mode',
+            className: 'dsh-mail-set-drop',
+            value: draft.notifyMode || 'pet',
+            disabled: saving || !loaded,
+            onChange: (v) => setDraft({ ...draft, notifyMode: v || 'pet' }),
+            options: [
+              { value: 'pet', label: tr('notifyModePet') },
+              { value: 'system', label: tr('notifyModeSystem') },
+              { value: 'both', label: tr('notifyModeBoth') },
+            ],
+          }),
           h('p', { className: 'dsh-mail-set-note' },
             tr((draft.notifyMode || 'pet') === 'system' ? 'notifyModeSystemHint'
               : (draft.notifyMode || 'pet') === 'both' ? 'notifyModeBothHint'

@@ -347,6 +347,17 @@ async function handleRequest(ctx, request) {
           folder: body.folder || 'INBOX',
         }));
       }
+      case 'setMessageSeen': {
+        const payload = await getAccountPayload(ctx, String(body.id || ''));
+        const uid = String(body.uid || '');
+        if (!uid) return json({ ok: false, error: 'uid is required' }, 400);
+        return json(await runBridge('setMessageSeen', {
+          account: bridgeAccount(payload),
+          uid,
+          seen: body.seen === true,
+          folder: body.folder || 'INBOX',
+        }));
+      }
       case 'deleteSentMessage': {
         const id = String(body.id || '');
         const uid = String(body.uid || '');
