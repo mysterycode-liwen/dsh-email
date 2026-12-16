@@ -17,6 +17,7 @@ A sidebar plugin for DeepSeek Harness that sends and receives mail from QQ / 163
 - [新邮件通知](#新邮件通知--new-mail-alerts)
 - [邮件翻译](#邮件翻译--mail-translation)
 - [AI 助手查询邮箱（需开启）](#ai-助手查询邮箱需开启--ai-assistant-mail-query)
+- [AI 助手发送邮件（需开启）](#ai-助手发送邮件需开启--ai-assistant-mail-send)
 - [支持的邮箱与服务器](#支持的邮箱与服务器--server-presets)
 - [工作原理](#工作原理--how-it-works)
 - [安全说明](#安全说明--security-notice)
@@ -137,6 +138,14 @@ The detail view has a "Translate" button that translates the message body into C
 
 The read-only `mail_query` tool lets the DSH AI assistant query mail (list accounts / messages / read a message / recent sent). For privacy it is **off by default**: enable "Allow the AI assistant to query mailbox content" in Settings → Plugins → dsh-mail before the assistant can read mail; when off the tool returns "disabled" and never touches the mailbox. It cannot send, delete, or modify mail, and never returns credentials. The switch takes effect immediately.
 
+## AI 助手发送邮件（需开启）/ AI assistant mail send
+
+插件提供工具 `mail_send`，让 AI 助手用你配置好的邮箱真实发送邮件（收件人 / 主题 / 正文）。因为发信是对外副作用，**默认关闭且有独立开关**：必须先在「设置 → 插件 → dsh-mail」中打开「允许 AI 助手发送邮件」开关，助手才能发信；关闭时工具直接返回“未开启”，不会连接 SMTP。此开关与查询开关互相独立——允许查询不代表允许发信。
+
+调用时助手需要先用 `mail_query`（action=list_accounts）取得 `accountId`，再提供收件人 `to` 和正文 `body`（主题 `subject` 可选）。工具会真实投递邮件，请务必在助手发信前确认收件人与内容。开关实时生效，关闭后立即失效，无需重启插件；授权码 / 密码等凭据不会返回给助手。
+
+The `mail_send` tool lets the AI assistant actually send mail from a configured account (recipients / subject / body). Because sending is a real outward side effect, it is **off by default behind its own switch**: enable "Allow the AI assistant to send mail" in Settings → Plugins → dsh-mail; when off the tool returns "disabled" and never connects to SMTP. This switch is independent of the query switch — read access never implies send access. The assistant first obtains an `accountId` via `mail_query` (action=list_accounts), then supplies `to` and `body` (`subject` optional). Mail is genuinely delivered, so always confirm recipients and content before the assistant sends. The switch takes effect immediately; credentials are never exposed.
+
 ## 支持的邮箱与服务器 / Server presets
 
 | 服务商 | IMAP | SMTP | 凭据 |
@@ -209,6 +218,10 @@ dsh plugin --profile desktop add link:$(pwd)
 发布前 `prepublishOnly` 会自动跑 `npm run check`。
 
 ## 更新日志 / Changelog
+
+**1.5.0**
+
+- 新增：AI 助手发信工具 `mail_send`——AI 可用配置好的邮箱真实发送邮件（收件人 / 主题 / 正文）。带独立开关「允许 AI 助手发送邮件」，默认关闭，与查询开关互不关联；关闭时不连接 SMTP，凭据不会暴露给助手。
 
 **1.4.0**
 

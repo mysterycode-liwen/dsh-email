@@ -374,6 +374,8 @@ window.__ModuleLoader__.load({
       agentMailAccessHint: '开启后，AI 助手可以列出账号、读取邮件列表与内容、查看发件箱；不会暴露密码或授权码，也不能发送或删除邮件。默认关闭。',
       agentMailAccessOn: '已开启：AI 助手可以读取邮箱。',
       agentMailAccessOff: '已关闭：AI 助手无法读取邮箱。',
+      agentMailSendLabel: '允许 AI 助手发送邮件',
+      agentMailSendHint: '开启后，AI 助手可以用你的邮箱真实发送邮件（含收件人、主题、正文）。请谨慎开启，并始终确认收件人与内容。默认关闭。',
       settingsUnavailable: '本页没有可编辑的配置表单；请在 profile 配置中设置 agentMailAccess。',
       settingsReadOnly: '本部署的设置为只读。',
       settingsSave: '保存',
@@ -561,6 +563,8 @@ window.__ModuleLoader__.load({
       agentMailAccessHint: 'When on, the AI assistant can list accounts, read message lists and bodies, and view sent mail. Passwords and app codes are never exposed, and it cannot send or delete mail. Off by default.',
       agentMailAccessOn: 'On: the AI assistant can read your mailbox.',
       agentMailAccessOff: 'Off: the AI assistant cannot read your mailbox.',
+      agentMailSendLabel: 'Allow AI assistant to send mail',
+      agentMailSendHint: 'When on, the AI assistant can actually send mail from your account (recipients, subject, body). Use with care — always confirm recipients and content. Off by default.',
       settingsUnavailable: 'This page has no editable configuration form; set `agentMailAccess` in the profile configuration instead.',
       settingsReadOnly: 'This deployment stores settings read-only.',
       settingsSave: 'Save',
@@ -2998,8 +3002,8 @@ window.__ModuleLoader__.load({
 
     function MailSettingsSection(props) {
       const tr = props && props.t ? props.t : t;
-      const [draft, setDraft] = useState({ agentMailAccess: false, notifyEnabled: true, notifyInterval: 60, notifyMode: 'pet' });
-      const [stored, setStored] = useState({ agentMailAccess: false, notifyEnabled: true, notifyInterval: 60, notifyMode: 'pet' });
+      const [draft, setDraft] = useState({ agentMailAccess: false, agentMailSend: false, notifyEnabled: true, notifyInterval: 60, notifyMode: 'pet' });
+      const [stored, setStored] = useState({ agentMailAccess: false, agentMailSend: false, notifyEnabled: true, notifyInterval: 60, notifyMode: 'pet' });
       const [saving, setSaving] = useState(false);
       const [loaded, setLoaded] = useState(false);
       const [failed, setFailed] = useState(false);
@@ -3026,6 +3030,7 @@ window.__ModuleLoader__.load({
             const s = data && data.ok && data.settings ? data.settings : {};
             const next = {
               agentMailAccess: s.agentMailAccess === true,
+              agentMailSend: s.agentMailSend === true,
               notifyEnabled: s.notifyEnabled !== false,
               notifyInterval: Number(s.notifyInterval) || 60,
               notifyMode: s.notifyMode || 'pet',
@@ -3178,6 +3183,16 @@ window.__ModuleLoader__.load({
           tr('agentMailAccessLabel')
         ),
         h('p', null, tr('agentMailAccessHint')),
+
+        h('label', { htmlFor: 'settings-dsh-mail-agent-send' },
+          h('input', {
+            id: 'settings-dsh-mail-agent-send', type: 'checkbox',
+            checked: draft.agentMailSend, disabled: saving || !loaded,
+            onChange: (e) => setDraft({ ...draft, agentMailSend: !!(e && e.target && e.target.checked) }),
+          }),
+          tr('agentMailSendLabel')
+        ),
+        h('p', null, tr('agentMailSendHint')),
 
         // New-mail notification section.
         h('h3', null, tr('notifySectionTitle')),

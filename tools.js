@@ -156,3 +156,111 @@ export function mailQueryTool(ctx, handleRequest, isEnabled) {
     },
   };
 }
+
+/**
+ * Model-facing mail SEND tool.
+ *
+ * Deliberately separate from the read-only mail_query tool and gated by its
+ * own `agentMailSend` setting (off by default): sending is a real, outward
+ * side effect and must never be implied by the query permission. As with
+ * mail_query, the authoritative switch lives in the credential store and is
+ * checked on every call, so turning it off revokes access immediately.
+ */
+export function mailSendTool(ctx, handleRequest, isEnabled) {
+  const gate = async () => (typeof isEnabled === 'function' && (await isEnabled()) === true);
+
+  function disabledValue() {
+    return {
+      status: 'disabled',
+      message: '邮件发送未开启。请到插件设置中打开"允许 AI 助手发送邮件"开关后再试。/ Mail sending is disabled. Enable "Allow the AI assistant to send mail" in the plugin settings first.',
+    };
+  }
+
+  async function call(op, extra) {
+    const url = 'http://dsh-mail.local/api/dsh-mail?op=' + encodeURIComponent(op);
+    const request = new Request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ op, ...extra }),
+    });
+    const response = await handleRequest(ctx, request);
+    return response.json();
+  }
+
+  function render(_args, value) {
+    if (!value || typeof value !== 'object') {
+      return [{ type: 'text', text: String(value) }];
+    }
+    if (value.status === 'disabled') {
+      return [{ type: 'text', text: value.message || String(value.status) }];
+    }
+    return [{ type: 'text', text: String(value.message || JSON.stringify(value, null, 2)) }];
+  }
+
+  return {
+    name: 'mail_send',
+    description: 'Send an email through one of the configured mail accounts. Requires the plugin setting "Allow the AI assistant to send mail" to be enabled; otherwise returns a disabled status. This ACTUALLY delivers mail to the recipients — confirm recipients and content with the user before calling. Never exposes passwords or authorization codes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        accountId: {
+          type: 'string',
+          description: 'Account id to send from. Get it from mail_query with action=list_accounts.',
+        },
+        to: {
+          type: 'string',
+          description: 'Recipient email address(es), separated by commas or semicolons.',
+        },
+        subject: {
+          type: 'string',
+          description: 'Email subject.',
+        },
+        body: {
+          type: 'string',
+          description: 'Plain-text email body.',
+        },
+      },
+      required: ['accountId', 'to', 'body'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', description: 'disabled | error | ok' },
+          message: { type: 'string', description: 'Human-readable result message.' },
+        },
+      },
+      render,
+    },
+    async execute(args, exec) {
+      if (!(await gate())) return disabledValue();
+
+      try {
+        const a = args || {};
+        if (!a.accountId) return { status: 'error', message: 'accountId is required.' };
+        const to = String(a.to || '').trim();
+        if (!to) return { status: 'error', message: 'to is required.' };
+        const body = typeof a.body === 'string' ? a.body : '';
+        if (!body.trim()) return { status: 'error', message: 'body is required.' };
+
+        const result = await call('sendMessage', {
+          id: a.accountId,
+          to,
+          subject: String(a.subject || ''),
+          body,
+        });
+        if (!result || result.ok === false) {
+          const message = result && result.error ? String(result.error) : 'Failed to send mail.';
+          return { status: 'error', message };
+        }
+        return { status: 'ok', message: '邮件已发送成功。/ Mail sent successfully.' };
+      } catch (error) {
+        if (exec && exec.signal && exec.signal.aborted) throw error;
+        return {
+          status: 'error',
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+    },
+  };
+}

@@ -8,7 +8,7 @@ const BRIDGE_PATH = fileURLToPath(new URL('./bridge.py', import.meta.url));
 
 export const inject = ['connection', 'credentials', 'tools'];
 
-import { mailQueryTool } from './tools.js';
+import { mailQueryTool, mailSendTool } from './tools.js';
 
 const API = '/api/dsh-mail';
 
@@ -77,6 +77,7 @@ async function readSettings(ctx) {
   const rawInterval = Number(data.notifyInterval);
   return {
     agentMailAccess: data.agentMailAccess === true,
+    agentMailSend: data.agentMailSend === true,
     // New-mail alerts are on by default. Delivery is via the desktop pet
     // (default), a browser system notification, or both.
     notifyEnabled: data.notifyEnabled !== false,
@@ -91,6 +92,7 @@ async function writeSettings(ctx, value) {
   const rawInterval = Number(input.notifyInterval);
   const next = {
     agentMailAccess: input.agentMailAccess === true,
+    agentMailSend: input.agentMailSend === true,
     notifyEnabled: input.notifyEnabled !== false,
     notifyInterval: Number.isFinite(rawInterval) ? Math.min(3600, Math.max(15, Math.round(rawInterval))) : 60,
     notifyMode: ['pet', 'system', 'both'].includes(input.notifyMode) ? input.notifyMode : 'pet',
@@ -543,4 +545,11 @@ export function apply(ctx) {
     ctx, handleRequest,
     async () => (await readSettings(ctx)).agentMailAccess === true
   )), 'dsh-mail: mail_query tool');
+
+  // Outbound mail tool for the AI assistant, gated by its own setting so that
+  // granting read access never implies permission to send. Checked per call.
+  ctx.effect(() => ctx.tools.register(mailSendTool(
+    ctx, handleRequest,
+    async () => (await readSettings(ctx)).agentMailSend === true
+  )), 'dsh-mail: mail_send tool');
 }
