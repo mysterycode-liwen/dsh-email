@@ -408,8 +408,11 @@ window.__ModuleLoader__.load({
       notifyPetNone: '未发现可用的桌宠，仅发送了系统通知',
       notifyMode: '通知方式',
       notifyModePet: '桌宠播报',
-      notifyModeSystem: '系统通知（需浏览器权限）',
-      notifyModeBoth: '桌宠播报 + 系统通知',
+      notifyModePetDesc: '让桌宠语音告诉你谁发来了几封邮件，并在气泡里显示提示',
+      notifyModeSystem: '系统通知',
+      notifyModeSystemDesc: '在浏览器通知中心弹出提示，需要先授权通知权限',
+      notifyModeBoth: '双重提醒',
+      notifyModeBothDesc: '桌宠语音播报和系统通知同时生效，不错过任何邮件',
       notifyModePetHint: '桌宠播报：通过桌宠语音直接读出「谁发来了几封邮件」，并在桌宠气泡显示提示。',
       notifyModeSystemHint: '系统通知：在浏览器通知中心弹出提示，需要浏览器授权通知权限。',
       notifyModeBothHint: '两者都要：既用桌宠语音播报，也弹出系统通知（需浏览器授权）。',
@@ -592,8 +595,11 @@ window.__ModuleLoader__.load({
       notifyPetNone: 'No desktop pet available; only a system notification was sent',
       notifyMode: 'Notification mode',
       notifyModePet: 'Pet announcement',
-      notifyModeSystem: 'System notification (needs browser permission)',
-      notifyModeBoth: 'Pet announcement + system notification',
+      notifyModePetDesc: 'Let your desktop pet speak who sent the mail and how many, with a speech bubble',
+      notifyModeSystem: 'System notification',
+      notifyModeSystemDesc: 'Pop up in your browser notification center; needs permission first',
+      notifyModeBoth: 'Both',
+      notifyModeBothDesc: 'Pet announcement and system notification together, so you never miss a mail',
       notifyModePetHint: 'Pet announcement: the desktop pet speaks who sent the mail and how many, and shows a speech bubble.',
       notifyModeSystemHint: 'System notification: pops up in your browser notification center (needs permission).',
       notifyModeBothHint: 'Both: the pet speaks the announcement and a system notification is also shown (needs permission).',
@@ -1313,6 +1319,10 @@ window.__ModuleLoader__.load({
       download: 'M12 4v11m0 0l-4-4m4 4l4-4M4 19h16',
       translate: 'M12.9 15L8 20l-4-5h3.1a7 7 0 0 0 1.4-4H4v-2h5.1A11 11 0 0 0 11 3h2c-.6 1.7-1.5 3.2-2.7 4.5A9 9 0 0 1 17 11h2.9l-4.3 4.3m-2-2.3c-.6-2.2-2-4-3.9-5.3A9 9 0 0 1 18 9',
       down: 'M6 9l6 6 6-6',
+      // Notification mode icons.
+      speaker: 'M11 5L6 9H3v6h3l5 4V5zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12',
+      bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9zM13.7 21a2 2 0 0 1-3.4 0',
+      both: 'M12 3a5 5 0 0 0-5 5c0 6-2.5 6-2.5 8h15C19.5 14 17 14 17 8a5 5 0 0 0-5-5zM10 21h4',
     };
     function Ico(props) {
       // Rendered as a React component via h(Ico, { name, size }); the first
@@ -2969,7 +2979,21 @@ window.__ModuleLoader__.load({
       '.dsh-mail-set p.dsh-mail-set-note { margin:8px 0 0; font-size:12px; line-height:1.6; }',
       '.dsh-mail-set p.dsh-mail-set-note.is-ok { color:var(--dsw-alias-state-success-primary); }',
       '.dsh-mail-set p.dsh-mail-set-note.is-error { color:var(--dsw-alias-state-error-primary); }',
-      '@media (prefers-reduced-motion: reduce) { .dsh-mail-set .dsh-mail-set-btn { transition:none; } }',
+      // Notification mode selector — card-style radio group.
+      '.dsh-mail-set .dsh-mail-set-modes { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:2px; }',
+      '.dsh-mail-set .dsh-mail-set-mode { position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:14px 14px 13px; border:1.5px solid var(--dsw-alias-border-l2); border-radius:14px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-family:inherit; text-align:left; cursor:pointer; transition:border-color .15s, box-shadow .15s, transform .08s, background .15s; }',
+      '.dsh-mail-set .dsh-mail-set-mode:hover:not(:disabled) { border-color:var(--dsw-alias-brand-primary); background:var(--dsw-alias-bg-layer-2); }',
+      '.dsh-mail-set .dsh-mail-set-mode:active:not(:disabled) { transform:translateY(1px); }',
+      '.dsh-mail-set .dsh-mail-set-mode:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:2px; }',
+      '.dsh-mail-set .dsh-mail-set-mode.is-selected { border-color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, var(--dsw-alias-bg-layer-1)); box-shadow:0 4px 14px color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent); }',
+      '.dsh-mail-set .dsh-mail-set-mode:disabled { opacity:.55; cursor:not-allowed; }',
+      '.dsh-mail-set .dsh-mail-set-mode-icon { display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:10px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); transition:background .15s, color .15s; }',
+      '.dsh-mail-set .dsh-mail-set-mode.is-selected .dsh-mail-set-mode-icon { background:var(--dsw-alias-brand-primary); color:var(--dsw-alias-bg-base); }',
+      '.dsh-mail-set .dsh-mail-set-mode-title { font-size:14px; font-weight:650; line-height:1.35; }',
+      '.dsh-mail-set .dsh-mail-set-mode-desc { font-size:11.5px; font-weight:400; line-height:1.5; color:var(--dsw-alias-label-secondary); }',
+      '.dsh-mail-set .dsh-mail-set-mode-check { position:absolute; top:10px; right:10px; display:flex; color:var(--dsw-alias-brand-primary); opacity:0; transform:scale(.7); transition:opacity .15s, transform .15s; }',
+      '.dsh-mail-set .dsh-mail-set-mode.is-selected .dsh-mail-set-mode-check { opacity:1; transform:scale(1); }',
+      '@media (prefers-reduced-motion: reduce) { .dsh-mail-set .dsh-mail-set-btn { transition:none; } .dsh-mail-set .dsh-mail-set-mode { transition:none; } .dsh-mail-set .dsh-mail-set-mode-check { transition:none; } }',
     ].join('\n');
 
     function MailSettingsSection(props) {
@@ -3175,19 +3199,28 @@ window.__ModuleLoader__.load({
           })
         ),
         h('div', { className: 'dsh-mail-set-field' },
-          h('label', { htmlFor: 'settings-dsh-mail-mode' }, tr('notifyMode')),
-          h(Dropdown, {
-            id: 'settings-dsh-mail-mode',
-            className: 'dsh-mail-set-drop',
-            value: draft.notifyMode || 'pet',
-            disabled: saving || !loaded,
-            onChange: (v) => setDraft({ ...draft, notifyMode: v || 'pet' }),
-            options: [
-              { value: 'pet', label: tr('notifyModePet') },
-              { value: 'system', label: tr('notifyModeSystem') },
-              { value: 'both', label: tr('notifyModeBoth') },
-            ],
-          }),
+          h('label', null, tr('notifyMode')),
+          h('div', { className: 'dsh-mail-set-modes', role: 'radiogroup', 'aria-label': tr('notifyMode') },
+            [
+              { value: 'pet', icon: 'speaker', title: 'notifyModePet', desc: 'notifyModePetDesc' },
+              { value: 'system', icon: 'bell', title: 'notifyModeSystem', desc: 'notifyModeSystemDesc' },
+              { value: 'both', icon: 'both', title: 'notifyModeBoth', desc: 'notifyModeBothDesc' },
+            ].map(opt => {
+              const selected = (draft.notifyMode || 'pet') === opt.value;
+              return h('button', {
+                type: 'button', key: opt.value,
+                className: 'dsh-mail-set-mode' + (selected ? ' is-selected' : ''),
+                role: 'radio', 'aria-checked': selected ? 'true' : 'false',
+                disabled: saving || !loaded,
+                onClick: () => setDraft({ ...draft, notifyMode: opt.value }),
+              },
+                h('span', { className: 'dsh-mail-set-mode-check' }, h(Ico, { name: 'check', size: 15 })),
+                h('span', { className: 'dsh-mail-set-mode-icon' }, h(Ico, { name: opt.icon, size: 18 })),
+                h('span', { className: 'dsh-mail-set-mode-title' }, tr(opt.title)),
+                h('span', { className: 'dsh-mail-set-mode-desc' }, tr(opt.desc))
+              );
+            })
+          ),
           h('p', { className: 'dsh-mail-set-note' },
             tr((draft.notifyMode || 'pet') === 'system' ? 'notifyModeSystemHint'
               : (draft.notifyMode || 'pet') === 'both' ? 'notifyModeBothHint'
