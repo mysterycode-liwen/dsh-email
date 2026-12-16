@@ -51,6 +51,42 @@ socket.setdefaulttimeout(20)
 _FALLBACK_CHARSETS = ("utf-8", "gb18030", "gbk", "big5", "shift_jis", "euc-kr", "latin-1")
 
 
+def _decode_bodypeek_literal(raw):
+    """Decode a BODY.PEEK[1] payload that lost its MIME transfer-encoding header.
+
+    IMAP ``BODY.PEEK[1]`` returns the raw (transfer-encoded) bytes of the part,
+    but our reassembled message carries only the parent RFC822 headers, so the
+    part's own ``Content-Transfer-Encoding`` is gone and ``get_payload`` cannot
+    decode it. Detect the common encodings ourselves and decode them so list
+    snippets are readable text instead of base64/quoted-printable noise.
+    """
+    if not raw:
+        return raw
+    import quopri
+    stripped = raw.strip()
+    # Strict base64 first: strip MIME line breaks, then require the *entire*
+    # payload to be well-formed base64 (padding only at the end). A quoted-
+    # printable payload has '=' in the middle (e.g. =E4=BD) and will not match;
+    # a base64 payload whose padding is followed by a newline still matches.
+    compact = stripped.replace(b"\r", b"").replace(b"\n", b"")
+    if (len(compact) >= 8 and len(compact) % 4 == 0 and
+            re.fullmatch(rb"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})", compact)):
+        try:
+            decoded = base64.b64decode(compact, validate=True)
+            if decoded and b"\x00" not in decoded and decoded != stripped:
+                return decoded
+        except Exception:
+            pass
+    # Quoted-printable: =XX escapes (a trailing '=' soft break alone is not
+    # enough — base64 padding plus newline produces that too).
+    if re.search(rb"=[0-9A-Fa-f]{2}", raw):
+        try:
+            return quopri.decodestring(raw)
+        except Exception:
+            pass
+    return raw
+
+
 def decode_bytes(payload, charset=None):
     """Decode a byte payload, falling back through common charsets on failure."""
     if payload is None:
@@ -538,7 +574,7 @@ def _fetch_summary(msg_data):
     from email import message_from_bytes
     # HEADER.FIELDS already ends with a blank line; one more separator keeps
     # the body from being swallowed into the header block.
-    raw = (header_bytes or b"") + b"\r\n" + (body_bytes or b"")
+    raw = (header_bytes or b"") + b"\r\n" + _decode_bodypeek_literal(body_bytes or b"")
     return message_from_bytes(raw), flags
 
 
@@ -616,7 +652,7 @@ def _fetch_summaries_bulk(client, uids):
             continue
         # HEADER.FIELDS ends with a blank line; one more separator keeps the
         # body out of the header block when reassembling the message.
-        raw = (header_bytes or b"") + b"\r\n" + (body_bytes or b"")
+        raw = (header_bytes or b"") + b"\r\n" + _decode_bodypeek_literal(body_bytes or b"")
         try:
             result[key] = (message_from_bytes(raw), flags)
         except Exception:
