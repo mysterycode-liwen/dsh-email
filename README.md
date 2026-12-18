@@ -132,11 +132,15 @@ The detail view has a "Translate" button that translates the message body into C
 
 ## AI 助手查询邮箱（需开启）/ AI assistant mail query
 
-插件提供只读工具 `mail_query`，让 DeepSeek Harness 的 AI 助手方便查询邮箱内容（列出账号 / 列出邮件 / 读某封邮件 / 最近已发送）。出于隐私，**默认关闭**：必须先在「设置 → 插件 → dsh-mail」中打开「允许 AI 助手查询邮箱内容」开关，助手才能拿到邮件；关闭时工具直接返回“未开启”，不会访问邮箱。
+插件提供只读工具 `mail_query`，让 DeepSeek Harness 的 AI 助手方便查询邮箱内容（列出账号 / 列出邮件 / 搜索邮件 / 读某封邮件 / 最近已发送）。出于隐私，**默认关闭**：必须先在「设置 → 插件 → dsh-mail」中打开「允许 AI 助手查询邮箱内容」开关，助手才能拿到邮件；关闭时工具直接返回“未开启”，不会访问邮箱。
 
 该工具只读取邮件，**不能发信、删信或修改任何数据**，也**不会返回授权码 / 密码等凭据**。开关实时生效，关闭后立即失效，无需重启插件。
 
-The read-only `mail_query` tool lets the DSH AI assistant query mail (list accounts / messages / read a message / recent sent). For privacy it is **off by default**: enable "Allow the AI assistant to query mailbox content" in Settings → Plugins → dsh-mail before the assistant can read mail; when off the tool returns "disabled" and never touches the mailbox. It cannot send, delete, or modify mail, and never returns credentials. The switch takes effect immediately.
+The read-only `mail_query` tool lets the DSH AI assistant query mail (list accounts / messages / search messages / read a message / recent sent). For privacy it is **off by default**: enable "Allow the AI assistant to query mailbox content" in Settings → Plugins → dsh-mail before the assistant can read mail; when off the tool returns "disabled" and never touches the mailbox. It cannot send, delete, or modify mail, and never returns credentials. The switch takes effect immediately.
+
+`search_messages` 动作在指定文件夹内按关键词（主题 / 发件人 / 收件人 / 正文）、发件人、收件人、主题、起止日期（`since` / `before`，格式 `YYYY-MM-DD`）或仅未读（`unseen`）筛选，由 IMAP 服务器端 SEARCH 完成，不下载整个文件夹；至少需要一个筛选条件。
+
+The `search_messages` action finds messages in one folder by free text (subject / sender / recipient / body), sender, recipient, subject, a date range (`since` / `before`, `YYYY-MM-DD`) or unread only (`unseen`). It runs as an IMAP server-side SEARCH (UTF-8, so non-ASCII queries work) instead of downloading the folder; at least one filter is required.
 
 ## AI 助手发送邮件（需开启）/ AI assistant mail send
 

@@ -331,6 +331,16 @@ async function handleRequest(ctx, request) {
           limit: Number(body.limit) || 20,
         }));
       }
+      case 'searchMessages': {
+        const payload = await getAccountPayload(ctx, String(body.id || ''));
+        return json(await runBridge('searchMessages', {
+          account: bridgeAccount(payload),
+          folder: body.folder || 'INBOX',
+          limit: Number(body.limit) || 20,
+          query: body.query, from: body.from, to: body.to, subject: body.subject,
+          since: body.since, before: body.before, unseen: body.unseen === true,
+        }));
+      }
       case 'getMessage': {
         const payload = await getAccountPayload(ctx, String(body.id || ''));
         return json(await runBridge('getMessage', {

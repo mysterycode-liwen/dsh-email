@@ -660,7 +660,7 @@ def _fetch_summaries_bulk(client, uids):
     return result
 
 
-def _list_messages_in(client, folder, limit):
+def _list_messages_in(client, folder, limit, criteria=None):
     """List recent messages of one folder as summary dicts."""
     selected = False
     last = None
@@ -674,7 +674,16 @@ def _list_messages_in(client, folder, limit):
         last = imap_data_text(data)
     if not selected:
         return {"ok": False, "error": "\u9009\u62e9\u6587\u4ef6\u5939\u5931\u8d25\uff1a%s" % (last or ""), "code": "folder"}
-    typ, data = client.uid("SEARCH", None, "ALL")
+    if criteria:
+        # Non-ASCII search text: send it as UTF-8 under an explicit CHARSET.
+        old_encoding = getattr(client, "_encoding", "ascii")
+        client._encoding = "utf-8"
+        try:
+            typ, data = client.uid("SEARCH", "CHARSET", "UTF-8", *criteria)
+        finally:
+            client._encoding = old_encoding
+    else:
+        typ, data = client.uid("SEARCH", None, "ALL")
     if typ != "OK":
         return {"ok": False, "error": "\u641c\u7d22\u90ae\u4ef6\u5931\u8d25\uff1a%s" % imap_data_text(data), "code": "search"}
     ids = (data[0] or b"").split()
@@ -733,6 +742,56 @@ def op_list_messages(req):
         return fail_result(exc)
     try:
         return _list_messages_in(client, folder, limit)
+    finally:
+        _imap_close(client)
+
+
+def _imap_quote(text):
+    return '"%s"' % str(text).replace("\\", "\\\\").replace('"', '\\"').replace("\r", " ").replace("\n", " ")
+
+
+def _imap_date(value):
+    """YYYY-MM-DD -> 01-Jan-2026 (IMAP date); None when not a date."""
+    import datetime as _dt
+    try:
+        d = _dt.date.fromisoformat(str(value).strip()[:10])
+    except Exception:
+        return None
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    return "%02d-%s-%d" % (d.day, months[d.month - 1], d.year)
+
+
+def op_search_messages(req):
+    """Search one folder: free text (subject/from/to/body) plus optional filters. Read-only."""
+    acc = req["account"]
+    folder = req.get("folder") or "INBOX"
+    limit = max(1, min(int(req.get("limit") or 20), 100))
+    crit = []
+    query = (req.get("query") or "").strip()
+    if query:
+        crit += ["OR", "OR", "OR", "SUBJECT", _imap_quote(query), "FROM", _imap_quote(query), "TO", _imap_quote(query), "BODY", _imap_quote(query)]
+    if (req.get("from") or "").strip():
+        crit += ["FROM", _imap_quote(req["from"].strip())]
+    if (req.get("to") or "").strip():
+        crit += ["TO", _imap_quote(req["to"].strip())]
+    if (req.get("subject") or "").strip():
+        crit += ["SUBJECT", _imap_quote(req["subject"].strip())]
+    for key, word in (("since", "SINCE"), ("before", "BEFORE")):
+        if req.get(key):
+            d = _imap_date(req[key])
+            if d is None:
+                return {"ok": False, "error": "%s must be a date like 2026-01-31" % key, "code": "args"}
+            crit += [word, d]
+    if req.get("unseen"):
+        crit.append("UNSEEN")
+    if not crit:
+        return {"ok": False, "error": "give a query, from, to, subject, since, before or unseen", "code": "args"}
+    try:
+        client = imap_connect(acc)
+    except Exception as exc:
+        return fail_result(exc)
+    try:
+        return _list_messages_in(client, folder, limit, crit)
     finally:
         _imap_close(client)
 
@@ -1317,6 +1376,7 @@ def op_set_message_seen(req):
 OPS = {
     "test": op_test,
     "listMessages": op_list_messages,
+    "searchMessages": op_search_messages,
     "getMessage": op_get_message,
     "deleteMessage": op_delete_message,
     "setMessageSeen": op_set_message_seen,

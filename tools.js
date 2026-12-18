@@ -52,14 +52,14 @@ export function mailQueryTool(ctx, handleRequest, isEnabled) {
 
   return {
     name: 'mail_query',
-    description: 'Query the configured mailboxes (read-only). Requires the plugin setting "Allow the AI assistant to query mailbox content" to be enabled; otherwise returns a disabled status. Actions: list_accounts (list configured accounts; no secrets), list_messages (list recent messages in a folder), get_message (read one message by uid), sent_messages (recent sent mail). Never sends, deletes, or modifies mail and never returns passwords or authorization codes.',
+    description: 'Query the configured mailboxes (read-only). Requires the plugin setting "Allow the AI assistant to query mailbox content" to be enabled; otherwise returns a disabled status. Actions: list_accounts (list configured accounts; no secrets), list_messages (list recent messages in a folder), search_messages (find messages in a folder by text, sender, subject, date range or unread), get_message (read one message by uid), sent_messages (recent sent mail). Never sends, deletes, or modifies mail and never returns passwords or authorization codes.',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          description: 'Query to run: list_accounts | list_messages | get_message | sent_messages.',
-          enum: ['list_accounts', 'list_messages', 'get_message', 'sent_messages'],
+          description: 'Query to run: list_accounts | list_messages | search_messages | get_message | sent_messages.',
+          enum: ['list_accounts', 'list_messages', 'search_messages', 'get_message', 'sent_messages'],
         },
         accountId: {
           type: 'string',
@@ -73,6 +73,13 @@ export function mailQueryTool(ctx, handleRequest, isEnabled) {
           type: 'integer',
           description: 'Maximum number of messages to return (1-100). Defaults to 20. Only used by list_messages and sent_messages.',
         },
+        query: { type: 'string', description: 'search_messages: text to find in subject, sender, recipient or body.' },
+        from: { type: 'string', description: 'search_messages: sender contains this.' },
+        to: { type: 'string', description: 'search_messages: recipient contains this.' },
+        subject: { type: 'string', description: 'search_messages: subject contains this.' },
+        since: { type: 'string', description: 'search_messages: on or after this date, YYYY-MM-DD.' },
+        before: { type: 'string', description: 'search_messages: before this date, YYYY-MM-DD.' },
+        unseen: { type: 'boolean', description: 'search_messages: only unread messages.' },
         uid: {
           type: 'string',
           description: 'Message uid to read, from list_messages. Required for get_message.',
@@ -111,6 +118,18 @@ export function mailQueryTool(ctx, handleRequest, isEnabled) {
               id: a.accountId,
               folder: a.folder || 'INBOX',
               limit,
+            });
+            break;
+          }
+          case 'search_messages': {
+            if (!a.accountId) {
+              return { status: 'error', message: 'accountId is required for search_messages.' };
+            }
+            const limit = Math.max(1, Math.min(100, Number(a.limit) || 20));
+            data = await call('searchMessages', {
+              id: a.accountId, folder: a.folder || 'INBOX', limit,
+              query: a.query, from: a.from, to: a.to, subject: a.subject,
+              since: a.since, before: a.before, unseen: a.unseen === true,
             });
             break;
           }
