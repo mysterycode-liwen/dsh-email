@@ -411,12 +411,21 @@ async function handleRequest(ctx, request) {
         // Saves into the account's Drafts folder over IMAP. Never sends.
         const id = String(body.id || '');
         const payload = await getAccountPayload(ctx, id);
+        const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+        let totalBytes = 0;
+        for (const att of attachments) {
+          totalBytes += Math.floor((String((att && att.content) || '').length * 3) / 4);
+        }
+        if (totalBytes > 25 * 1024 * 1024) {
+          return json({ ok: false, error: '附件总大小超过 25 MB。' }, 400);
+        }
         return json(await runBridge('saveDraft', {
           account: bridgeAccount(payload),
           to: String(body.to || '').trim(),
           subject: String(body.subject || ''),
           body: String(body.body || ''),
           inReplyTo: String(body.inReplyTo || ''),
+          attachments,
         }));
       }
       case 'sendMessage': {

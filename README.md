@@ -156,6 +156,10 @@ The `mail_send` tool lets the AI assistant actually send mail from a configured 
 
 The `mail_draft` tool lets the AI assistant save a composed email into the account's **Drafts folder** (IMAP APPEND with the `\Draft` flag) for you to review, edit and send from your own mail app. It **never sends anything** (no SMTP connection is opened) and never returns credentials. Because it writes to the mailbox it is a separate tool rather than part of the read-only `mail_query`; it shares the "Allow the AI assistant to query mailbox content" switch (off by default, takes effect immediately) and is independent of the "Allow the AI assistant to send mail" switch, so you can let the assistant prepare mail without letting it deliver any. If no Drafts folder exists one is created.
 
+**附件**：`mail_send` 和 `mail_draft` 都支持可选参数 `attachments`——本机文件的**绝对路径**数组（最多 10 个，合计不超过 25 MB），由插件自己读取文件，助手不需要处理文件内容；文件名取自路径。位于凭据位置的文件（`.ssh`、`.env`、密钥文件等）会被拒绝；这只是防误操作的保险，不是沙箱，真正的把关仍是该工具默认关闭、并由你确认发送内容。
+
+**Attachments**: both `mail_send` and `mail_draft` accept an optional `attachments` array of **absolute local file paths** (up to 10 files, 25 MB in total). The plugin reads the files itself, so the assistant never handles file bytes; the attachment name comes from the path. Files in credential locations (`.ssh`, `.env`, key files, ...) are refused. That is a best-effort safety net, not a sandbox: the real control is that the tool is off by default and you confirm what gets mailed.
+
 ## 支持的邮箱与服务器 / Server presets
 
 | 服务商 | IMAP | SMTP | 凭据 |

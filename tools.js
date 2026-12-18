@@ -1,3 +1,69 @@
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { basename, isAbsolute, resolve } from 'node:path';
+
+/**
+ * File attachments for the model-facing mail_send / mail_draft tools.
+ *
+ * The model passes absolute file paths; the plugin reads the bytes itself, so
+ * the model never has to produce base64. Because this lets a tool call copy a
+ * local file into an email, it is deliberately conservative: absolute paths
+ * only, regular files only, a count and size cap, and a refusal for locations
+ * that normally hold credentials. The refusal list is a best-effort safety net
+ * against accidents and prompt injection, NOT a sandbox: the real control is
+ * that the tool is off by default and the user confirms what gets mailed.
+ */
+const MAX_ATTACHMENTS = 10;
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // same cap the compose UI path enforces
+const SECRET_DIRS = new Set(['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.dsh', '.config', '.password-store']);
+const SECRET_FILE = /^(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|.*\.(pem|key|pfx|p12|kdbx|keystore)|credentials(\.json)?|secrets?(\.json|\.ya?ml)?)$/i;
+
+function looksSecret(path) {
+  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean);
+  const file = parts.pop() || '';
+  return SECRET_FILE.test(file) || parts.some(p => SECRET_DIRS.has(p.toLowerCase()));
+}
+
+/** Read the files named by `paths` into [{name, content(base64)}] for the plugin's request handler. */
+async function loadAttachments(paths) {
+  if (paths === undefined || paths === null) return { attachments: [] };
+  if (!Array.isArray(paths)) return { error: 'attachments must be an array of absolute file paths.' };
+  if (paths.length > MAX_ATTACHMENTS) return { error: `At most ${MAX_ATTACHMENTS} attachments per mail.` };
+  const attachments = [];
+  let total = 0;
+  for (const item of paths) {
+    const given = String(item || '').trim();
+    if (!given) continue;
+    if (!isAbsolute(given)) return { error: `Attachment path must be absolute: ${given}` };
+    let real;
+    try {
+      real = await realpath(resolve(given));
+      const info = await stat(real);
+      if (!info.isFile()) return { error: `Not a regular file: ${given}` };
+      if (info.size > MAX_ATTACHMENT_BYTES) return { error: `Attachment is larger than 25 MB: ${given}` };
+      total += info.size;
+      if (total > MAX_ATTACHMENT_BYTES) return { error: 'Attachments together are larger than 25 MB; send them in separate mails.' };
+    } catch {
+      return { error: `Cannot read attachment (missing or no permission): ${given}` };
+    }
+    // Check the path as given AND where it really points (a symlink must not hide a secret).
+    if (looksSecret(given) || looksSecret(real)) {
+      return { error: `Refusing to attach a file in a credentials location: ${basename(real)}` };
+    }
+    try {
+      attachments.push({ name: basename(real), content: (await readFile(real)).toString('base64') });
+    } catch {
+      return { error: `Cannot read attachment: ${given}` };
+    }
+  }
+  return { attachments };
+}
+
+const ATTACHMENTS_PARAM = {
+  type: 'array',
+  items: { type: 'string' },
+  description: `Optional files to attach, as ABSOLUTE local file paths (at most ${MAX_ATTACHMENTS}, 25 MB in total). The file name is taken from the path. Files in credential locations (.ssh, .env, keys, ...) are refused.`,
+};
+
 /**
  * Model-facing mailbox query tool.
  *
@@ -218,7 +284,7 @@ export function mailSendTool(ctx, handleRequest, isEnabled) {
 
   return {
     name: 'mail_send',
-    description: 'Send an email through one of the configured mail accounts. Requires the plugin setting "Allow the AI assistant to send mail" to be enabled; otherwise returns a disabled status. This ACTUALLY delivers mail to the recipients — confirm recipients and content with the user before calling. Never exposes passwords or authorization codes.',
+    description: 'Send an email (optionally with file attachments, given as absolute paths) through one of the configured mail accounts. Requires the plugin setting "Allow the AI assistant to send mail" to be enabled; otherwise returns a disabled status. This ACTUALLY delivers mail to the recipients — confirm recipients and content with the user before calling. Never exposes passwords or authorization codes.',
     parameters: {
       type: 'object',
       properties: {
@@ -238,6 +304,7 @@ export function mailSendTool(ctx, handleRequest, isEnabled) {
           type: 'string',
           description: 'Plain-text email body.',
         },
+        attachments: ATTACHMENTS_PARAM,
       },
       required: ['accountId', 'to', 'body'],
     },
@@ -262,17 +329,25 @@ export function mailSendTool(ctx, handleRequest, isEnabled) {
         const body = typeof a.body === 'string' ? a.body : '';
         if (!body.trim()) return { status: 'error', message: 'body is required.' };
 
+        const loaded = await loadAttachments(a.attachments);
+        if (loaded.error) return { status: 'error', message: loaded.error };
+
         const result = await call('sendMessage', {
           id: a.accountId,
           to,
           subject: String(a.subject || ''),
           body,
+          attachments: loaded.attachments,
         });
         if (!result || result.ok === false) {
           const message = result && result.error ? String(result.error) : 'Failed to send mail.';
           return { status: 'error', message };
         }
-        return { status: 'ok', message: '邮件已发送成功。/ Mail sent successfully.' };
+        const names = loaded.attachments.map(x => x.name);
+        return {
+          status: 'ok',
+          message: '邮件已发送成功。/ Mail sent successfully.' + (names.length ? ` 附件 / Attachments (${names.length}): ${names.join(', ')}` : ''),
+        };
       } catch (error) {
         if (exec && exec.signal && exec.signal.aborted) throw error;
         return {
@@ -324,7 +399,7 @@ export function mailDraftTool(ctx, handleRequest, isEnabled) {
 
   return {
     name: 'mail_draft',
-    description: 'Save an email as a DRAFT in one of the configured mail accounts (its Drafts folder). It never sends anything: the user reviews and sends the draft from their mail app. Requires the plugin setting "Allow the AI assistant to query mailbox content" to be enabled; otherwise returns a disabled status. Get accountId from mail_query with action=list_accounts. Never exposes passwords or authorization codes.',
+    description: 'Save an email (optionally with file attachments, given as absolute paths) as a DRAFT in one of the configured mail accounts (its Drafts folder). It never sends anything: the user reviews and sends the draft from their mail app. Requires the plugin setting "Allow the AI assistant to query mailbox content" to be enabled; otherwise returns a disabled status. Get accountId from mail_query with action=list_accounts. Never exposes passwords or authorization codes.',
     parameters: {
       type: 'object',
       properties: {
@@ -348,6 +423,7 @@ export function mailDraftTool(ctx, handleRequest, isEnabled) {
           type: 'string',
           description: 'Optional Message-ID of the mail this replies to, so mail clients thread the draft.',
         },
+        attachments: ATTACHMENTS_PARAM,
       },
       required: ['accountId', 'subject', 'body'],
     },
@@ -374,21 +450,26 @@ export function mailDraftTool(ctx, handleRequest, isEnabled) {
           return { status: 'error', message: 'A draft needs a subject or a body.' };
         }
 
+        const loaded = await loadAttachments(a.attachments);
+        if (loaded.error) return { status: 'error', message: loaded.error };
+
         const result = await call('saveDraft', {
           id: a.accountId,
           to: String(a.to || '').trim(),
           subject,
           body,
           inReplyTo: String(a.inReplyTo || ''),
+          attachments: loaded.attachments,
         });
         if (!result || result.ok === false) {
           const message = result && result.error ? String(result.error) : 'Failed to save the draft.';
           return { status: 'error', message };
         }
+        const names = loaded.attachments.map(x => x.name);
         return {
           status: 'ok',
           folder: result.folder,
-          message: '已保存为草稿，未发送。/ Saved as a draft. Nothing was sent.',
+          message: '已保存为草稿，未发送。/ Saved as a draft. Nothing was sent.' + (names.length ? ` 附件 / Attachments (${names.length}): ${names.join(', ')}` : ''),
         };
       } catch (error) {
         if (exec && exec.signal && exec.signal.aborted) throw error;
