@@ -150,6 +150,12 @@ The `search_messages` action finds messages in one folder by free text (subject 
 
 The `mail_send` tool lets the AI assistant actually send mail from a configured account (recipients / subject / body). Because sending is a real outward side effect, it is **off by default behind its own switch**: enable "Allow the AI assistant to send mail" in Settings → Plugins → dsh-mail; when off the tool returns "disabled" and never connects to SMTP. This switch is independent of the query switch — read access never implies send access. The assistant first obtains an `accountId` via `mail_query` (action=list_accounts), then supplies `to` and `body` (`subject` optional). Mail is genuinely delivered, so always confirm recipients and content before the assistant sends. The switch takes effect immediately; credentials are never exposed.
 
+## AI 助手写草稿（需开启）/ AI assistant mail drafts
+
+插件提供工具 `mail_draft`，让 AI 助手把写好的邮件**保存到你邮箱的「草稿箱」**（IMAP APPEND，带 `\Draft` 标记），由你在自己的邮件客户端里检查、修改后再发送。它**不会发送任何邮件**（不会连接 SMTP），也不会返回授权码 / 密码。因为它会写入邮箱，所以没有放进只读的 `mail_query`，而是独立成一个工具；它与 `mail_query` 共用「允许 AI 助手查询邮箱内容」开关（默认关闭，实时生效），与「允许 AI 助手发送邮件」开关无关——这样你可以让助手帮你起草邮件，但不允许它真的发出去。找不到草稿箱时会自动创建一个。
+
+The `mail_draft` tool lets the AI assistant save a composed email into the account's **Drafts folder** (IMAP APPEND with the `\Draft` flag) for you to review, edit and send from your own mail app. It **never sends anything** (no SMTP connection is opened) and never returns credentials. Because it writes to the mailbox it is a separate tool rather than part of the read-only `mail_query`; it shares the "Allow the AI assistant to query mailbox content" switch (off by default, takes effect immediately) and is independent of the "Allow the AI assistant to send mail" switch, so you can let the assistant prepare mail without letting it deliver any. If no Drafts folder exists one is created.
+
 ## 支持的邮箱与服务器 / Server presets
 
 | 服务商 | IMAP | SMTP | 凭据 |

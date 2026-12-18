@@ -1021,6 +1021,67 @@ def op_send_message(req):
     return {"ok": True}
 
 
+_DRAFT_FOLDERS = ["Drafts", "Draft", "Draft Messages", "INBOX.Drafts", "[Gmail]/Drafts",
+                  "[Google Mail]/Drafts", "Drafts Messages", "\u8349\u7a3f\u7bb1", "\u8349\u7a3f"]
+
+
+def _find_drafts_folder(client):
+    """The Drafts mailbox: SPECIAL-USE flag first, then well-known names."""
+    entries = _folder_entries(client)
+    for name, flags in entries:
+        if "\\Drafts" in flags:
+            return name
+    lowered = {name.lower(): name for name, _flags in entries}
+    for cand in _DRAFT_FOLDERS:
+        if cand.lower() in lowered:
+            return lowered[cand.lower()]
+    return None
+
+
+def op_save_draft(req):
+    """Save a message into the account's Drafts folder (IMAP APPEND with \\Draft).
+
+    Never sends anything: no SMTP connection is opened. The recipient list may
+    be empty, as in any mail client's unfinished draft.
+    """
+    acc = req["account"]
+    recipients = [a.strip() for a in re.split(r"[,;\s]+", str(req.get("to") or "")) if a.strip()]
+    msg = build_message(acc, recipients, req.get("subject") or "", req.get("body") or "", req.get("attachments") or [])
+    reply_to = str(req.get("inReplyTo") or "").strip()
+    if reply_to:
+        msg["In-Reply-To"] = reply_to
+        msg["References"] = reply_to
+    try:
+        client = imap_connect(acc)
+    except Exception as exc:
+        return fail_result(exc)
+    try:
+        folder = _find_drafts_folder(client)
+        if folder is None:
+            # No Drafts folder yet: create one rather than filing a draft among received mail.
+            folder = "Drafts"
+            typ, _ = client.create('"%s"' % folder)
+            if typ != "OK":
+                return {"ok": False, "error": "\u627e\u4e0d\u5230\u8349\u7a3f\u7bb1\uff0c\u4e5f\u65e0\u6cd5\u521b\u5efa\u3002 / No Drafts folder found and none could be created.", "code": "generic"}
+        last = None
+        # LIST names are decoded to unicode but APPEND wants the server's own
+        # (modified UTF-7) spelling, so try each spelling of the mailbox.
+        for name in _mailbox_variants(folder):
+            try:
+                typ, data = client.append('"%s"' % name.replace('"', ""), "(\\Draft)", None, msg.as_bytes())
+            except Exception as exc:
+                last = str(exc)
+                continue
+            if typ == "OK":
+                return {"ok": True, "folder": folder}
+            last = imap_data_text(data)
+        return {"ok": False, "error": "\u4fdd\u5b58\u8349\u7a3f\u5931\u8d25\uff1a%s / Saving the draft failed: %s" % (last or "", last or ""), "code": "generic"}
+    except Exception as exc:
+        return fail_result(exc)
+    finally:
+        _imap_close(client)
+
+
 def op_collect_contacts(req):
     """Scan IMAP folders for addresses and return unique {name,email} entries."""
     acc = req["account"]
@@ -1381,6 +1442,7 @@ OPS = {
     "deleteMessage": op_delete_message,
     "setMessageSeen": op_set_message_seen,
     "sendMessage": op_send_message,
+    "saveDraft": op_save_draft,
     "getAttachment": op_get_attachment,
     "listSent": op_list_sent,
     "getContacts": op_get_contacts,

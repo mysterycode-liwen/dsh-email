@@ -8,7 +8,7 @@ const BRIDGE_PATH = fileURLToPath(new URL('./bridge.py', import.meta.url));
 
 export const inject = ['connection', 'credentials', 'tools'];
 
-import { mailQueryTool, mailSendTool } from './tools.js';
+import { mailQueryTool, mailSendTool, mailDraftTool } from './tools.js';
 
 const API = '/api/dsh-mail';
 
@@ -407,6 +407,18 @@ async function handleRequest(ctx, request) {
           index: Number(body.index) || 0,
         }));
       }
+      case 'saveDraft': {
+        // Saves into the account's Drafts folder over IMAP. Never sends.
+        const id = String(body.id || '');
+        const payload = await getAccountPayload(ctx, id);
+        return json(await runBridge('saveDraft', {
+          account: bridgeAccount(payload),
+          to: String(body.to || '').trim(),
+          subject: String(body.subject || ''),
+          body: String(body.body || ''),
+          inReplyTo: String(body.inReplyTo || ''),
+        }));
+      }
       case 'sendMessage': {
         const id = String(body.id || '');
         const payload = await getAccountPayload(ctx, id);
@@ -562,4 +574,13 @@ export function apply(ctx) {
     ctx, handleRequest,
     async () => (await readSettings(ctx)).agentMailSend === true
   )), 'dsh-mail: mail_send tool');
+
+  // Draft tool: saves into the Drafts folder, never sends. Because it writes to
+  // the mailbox it is not part of the read-only mail_query tool; it shares the
+  // mailbox-access switch rather than the send switch, so a user can let the
+  // assistant prepare mail without letting it deliver any.
+  ctx.effect(() => ctx.tools.register(mailDraftTool(
+    ctx, handleRequest,
+    async () => (await readSettings(ctx)).agentMailAccess === true
+  )), 'dsh-mail: mail_draft tool');
 }

@@ -283,3 +283,120 @@ export function mailSendTool(ctx, handleRequest, isEnabled) {
     },
   };
 }
+
+/**
+ * Model-facing mail DRAFT tool.
+ *
+ * Saves a message into the account's Drafts folder (IMAP APPEND with \Draft)
+ * so the user can review, edit and send it from their own mail app. It never
+ * opens an SMTP connection and cannot deliver anything. It is separate from the
+ * read-only mail_query tool because it writes to the mailbox, and it is gated
+ * by the same `agentMailAccess` setting, checked on every call, so turning
+ * that switch off revokes it immediately.
+ */
+export function mailDraftTool(ctx, handleRequest, isEnabled) {
+  const gate = async () => (typeof isEnabled === 'function' && (await isEnabled()) === true);
+
+  function disabledValue() {
+    return {
+      status: 'disabled',
+      message: '邮箱访问未开启。请到插件设置中打开"允许 AI 助手查询邮箱内容"开关后再试。/ Mailbox access is disabled. Enable "Allow the AI assistant to query mailbox content" in the plugin settings first.',
+    };
+  }
+
+  async function call(op, extra) {
+    const url = 'http://dsh-mail.local/api/dsh-mail?op=' + encodeURIComponent(op);
+    const request = new Request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ op, ...extra }),
+    });
+    const response = await handleRequest(ctx, request);
+    return response.json();
+  }
+
+  function render(_args, value) {
+    if (!value || typeof value !== 'object') {
+      return [{ type: 'text', text: String(value) }];
+    }
+    return [{ type: 'text', text: String(value.message || JSON.stringify(value, null, 2)) }];
+  }
+
+  return {
+    name: 'mail_draft',
+    description: 'Save an email as a DRAFT in one of the configured mail accounts (its Drafts folder). It never sends anything: the user reviews and sends the draft from their mail app. Requires the plugin setting "Allow the AI assistant to query mailbox content" to be enabled; otherwise returns a disabled status. Get accountId from mail_query with action=list_accounts. Never exposes passwords or authorization codes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        accountId: {
+          type: 'string',
+          description: 'Account id to save the draft in. Get it from mail_query with action=list_accounts.',
+        },
+        to: {
+          type: 'string',
+          description: 'Recipient email address(es), separated by commas or semicolons. May be empty.',
+        },
+        subject: {
+          type: 'string',
+          description: 'Email subject.',
+        },
+        body: {
+          type: 'string',
+          description: 'Plain-text email body.',
+        },
+        inReplyTo: {
+          type: 'string',
+          description: 'Optional Message-ID of the mail this replies to, so mail clients thread the draft.',
+        },
+      },
+      required: ['accountId', 'subject', 'body'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', description: 'disabled | error | ok' },
+          message: { type: 'string', description: 'Human-readable result message.' },
+          folder: { type: 'string', description: 'The folder the draft was saved in.' },
+        },
+      },
+      render,
+    },
+    async execute(args, exec) {
+      if (!(await gate())) return disabledValue();
+
+      try {
+        const a = args || {};
+        if (!a.accountId) return { status: 'error', message: 'accountId is required.' };
+        const subject = String(a.subject || '');
+        const body = typeof a.body === 'string' ? a.body : '';
+        if (!subject.trim() && !body.trim()) {
+          return { status: 'error', message: 'A draft needs a subject or a body.' };
+        }
+
+        const result = await call('saveDraft', {
+          id: a.accountId,
+          to: String(a.to || '').trim(),
+          subject,
+          body,
+          inReplyTo: String(a.inReplyTo || ''),
+        });
+        if (!result || result.ok === false) {
+          const message = result && result.error ? String(result.error) : 'Failed to save the draft.';
+          return { status: 'error', message };
+        }
+        return {
+          status: 'ok',
+          folder: result.folder,
+          message: '已保存为草稿，未发送。/ Saved as a draft. Nothing was sent.',
+        };
+      } catch (error) {
+        if (exec && exec.signal && exec.signal.aborted) throw error;
+        return {
+          status: 'error',
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+    },
+  };
+}
