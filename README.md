@@ -132,11 +132,15 @@ The detail view has a "Translate" button that translates the message body into C
 
 ## AI 助手查询邮箱（需开启）/ AI assistant mail query
 
-插件提供只读工具 `mail_query`，让 DeepSeek Harness 的 AI 助手方便查询邮箱内容（列出账号 / 列出邮件 / 读某封邮件 / 最近已发送）。出于隐私，**默认关闭**：必须先在「设置 → 插件 → dsh-mail」中打开「允许 AI 助手查询邮箱内容」开关，助手才能拿到邮件；关闭时工具直接返回“未开启”，不会访问邮箱。
+插件提供只读工具 `mail_query`，让 DeepSeek Harness 的 AI 助手方便查询邮箱内容（列出账号 / 列出邮件 / 搜索邮件 / 读某封邮件 / 最近已发送）。出于隐私，**默认关闭**：必须先在「设置 → 插件 → dsh-mail」中打开「允许 AI 助手查询邮箱内容」开关，助手才能拿到邮件；关闭时工具直接返回“未开启”，不会访问邮箱。
 
 该工具只读取邮件，**不能发信、删信或修改任何数据**，也**不会返回授权码 / 密码等凭据**。开关实时生效，关闭后立即失效，无需重启插件。
 
-The read-only `mail_query` tool lets the DSH AI assistant query mail (list accounts / messages / read a message / recent sent). For privacy it is **off by default**: enable "Allow the AI assistant to query mailbox content" in Settings → Plugins → dsh-mail before the assistant can read mail; when off the tool returns "disabled" and never touches the mailbox. It cannot send, delete, or modify mail, and never returns credentials. The switch takes effect immediately.
+The read-only `mail_query` tool lets the DSH AI assistant query mail (list accounts / messages / search messages / read a message / recent sent). For privacy it is **off by default**: enable "Allow the AI assistant to query mailbox content" in Settings → Plugins → dsh-mail before the assistant can read mail; when off the tool returns "disabled" and never touches the mailbox. It cannot send, delete, or modify mail, and never returns credentials. The switch takes effect immediately.
+
+`search_messages` 动作在指定文件夹内按关键词（主题 / 发件人 / 收件人 / 正文）、发件人、收件人、主题、起止日期（`since` / `before`，格式 `YYYY-MM-DD`）或仅未读（`unseen`）筛选，由 IMAP 服务器端 SEARCH 完成，不下载整个文件夹；至少需要一个筛选条件。
+
+The `search_messages` action finds messages in one folder by free text (subject / sender / recipient / body), sender, recipient, subject, a date range (`since` / `before`, `YYYY-MM-DD`) or unread only (`unseen`). It runs as an IMAP server-side SEARCH (UTF-8, so non-ASCII queries work) instead of downloading the folder; at least one filter is required.
 
 ## AI 助手发送邮件（需开启）/ AI assistant mail send
 
@@ -145,6 +149,16 @@ The read-only `mail_query` tool lets the DSH AI assistant query mail (list accou
 调用时助手需要先用 `mail_query`（action=list_accounts）取得 `accountId`，再提供收件人 `to` 和正文 `body`（主题 `subject` 可选）。工具会真实投递邮件，请务必在助手发信前确认收件人与内容。开关实时生效，关闭后立即失效，无需重启插件；授权码 / 密码等凭据不会返回给助手。
 
 The `mail_send` tool lets the AI assistant actually send mail from a configured account (recipients / subject / body). Because sending is a real outward side effect, it is **off by default behind its own switch**: enable "Allow the AI assistant to send mail" in Settings → Plugins → dsh-mail; when off the tool returns "disabled" and never connects to SMTP. This switch is independent of the query switch — read access never implies send access. The assistant first obtains an `accountId` via `mail_query` (action=list_accounts), then supplies `to` and `body` (`subject` optional). Mail is genuinely delivered, so always confirm recipients and content before the assistant sends. The switch takes effect immediately; credentials are never exposed.
+
+## AI 助手写草稿（需开启）/ AI assistant mail drafts
+
+插件提供工具 `mail_draft`，让 AI 助手把写好的邮件**保存到你邮箱的「草稿箱」**（IMAP APPEND，带 `\Draft` 标记），由你在自己的邮件客户端里检查、修改后再发送。它**不会发送任何邮件**（不会连接 SMTP），也不会返回授权码 / 密码。因为它会写入邮箱，所以没有放进只读的 `mail_query`，而是独立成一个工具；它与 `mail_query` 共用「允许 AI 助手查询邮箱内容」开关（默认关闭，实时生效），与「允许 AI 助手发送邮件」开关无关——这样你可以让助手帮你起草邮件，但不允许它真的发出去。找不到草稿箱时会自动创建一个。
+
+The `mail_draft` tool lets the AI assistant save a composed email into the account's **Drafts folder** (IMAP APPEND with the `\Draft` flag) for you to review, edit and send from your own mail app. It **never sends anything** (no SMTP connection is opened) and never returns credentials. Because it writes to the mailbox it is a separate tool rather than part of the read-only `mail_query`; it shares the "Allow the AI assistant to query mailbox content" switch (off by default, takes effect immediately) and is independent of the "Allow the AI assistant to send mail" switch, so you can let the assistant prepare mail without letting it deliver any. If no Drafts folder exists one is created.
+
+**附件**：`mail_send` 和 `mail_draft` 都支持可选参数 `attachments`——本机文件的**绝对路径**数组（最多 10 个，合计不超过 25 MB），由插件自己读取文件，助手不需要处理文件内容；文件名取自路径。位于凭据位置的文件（`.ssh`、`.env`、密钥文件等）会被拒绝；这只是防误操作的保险，不是沙箱，真正的把关仍是该工具默认关闭、并由你确认发送内容。
+
+**Attachments**: both `mail_send` and `mail_draft` accept an optional `attachments` array of **absolute local file paths** (up to 10 files, 25 MB in total). The plugin reads the files itself, so the assistant never handles file bytes; the attachment name comes from the path. Files in credential locations (`.ssh`, `.env`, key files, ...) are refused. That is a best-effort safety net, not a sandbox: the real control is that the tool is off by default and you confirm what gets mailed.
 
 ## 支持的邮箱与服务器 / Server presets
 

@@ -8,7 +8,7 @@ const BRIDGE_PATH = fileURLToPath(new URL('./bridge.py', import.meta.url));
 
 export const inject = ['connection', 'credentials', 'tools'];
 
-import { mailQueryTool, mailSendTool } from './tools.js';
+import { mailQueryTool, mailSendTool, mailDraftTool } from './tools.js';
 
 const API = '/api/dsh-mail';
 
@@ -331,6 +331,16 @@ async function handleRequest(ctx, request) {
           limit: Number(body.limit) || 20,
         }));
       }
+      case 'searchMessages': {
+        const payload = await getAccountPayload(ctx, String(body.id || ''));
+        return json(await runBridge('searchMessages', {
+          account: bridgeAccount(payload),
+          folder: body.folder || 'INBOX',
+          limit: Number(body.limit) || 20,
+          query: body.query, from: body.from, to: body.to, subject: body.subject,
+          since: body.since, before: body.before, unseen: body.unseen === true,
+        }));
+      }
       case 'getMessage': {
         const payload = await getAccountPayload(ctx, String(body.id || ''));
         return json(await runBridge('getMessage', {
@@ -395,6 +405,27 @@ async function handleRequest(ctx, request) {
           uid: String(body.uid || ''),
           folder: body.folder || 'INBOX',
           index: Number(body.index) || 0,
+        }));
+      }
+      case 'saveDraft': {
+        // Saves into the account's Drafts folder over IMAP. Never sends.
+        const id = String(body.id || '');
+        const payload = await getAccountPayload(ctx, id);
+        const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+        let totalBytes = 0;
+        for (const att of attachments) {
+          totalBytes += Math.floor((String((att && att.content) || '').length * 3) / 4);
+        }
+        if (totalBytes > 25 * 1024 * 1024) {
+          return json({ ok: false, error: '附件总大小超过 25 MB。' }, 400);
+        }
+        return json(await runBridge('saveDraft', {
+          account: bridgeAccount(payload),
+          to: String(body.to || '').trim(),
+          subject: String(body.subject || ''),
+          body: String(body.body || ''),
+          inReplyTo: String(body.inReplyTo || ''),
+          attachments,
         }));
       }
       case 'sendMessage': {
@@ -552,4 +583,13 @@ export function apply(ctx) {
     ctx, handleRequest,
     async () => (await readSettings(ctx)).agentMailSend === true
   )), 'dsh-mail: mail_send tool');
+
+  // Draft tool: saves into the Drafts folder, never sends. Because it writes to
+  // the mailbox it is not part of the read-only mail_query tool; it shares the
+  // mailbox-access switch rather than the send switch, so a user can let the
+  // assistant prepare mail without letting it deliver any.
+  ctx.effect(() => ctx.tools.register(mailDraftTool(
+    ctx, handleRequest,
+    async () => (await readSettings(ctx)).agentMailAccess === true
+  )), 'dsh-mail: mail_draft tool');
 }
