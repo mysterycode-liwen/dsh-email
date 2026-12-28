@@ -63,7 +63,7 @@ export function mailQueryTool(ctx, handleRequest, isEnabled) {
         },
         accountId: {
           type: 'string',
-          description: 'Account id from list_accounts. Required for list_messages, get_message, and sent_messages.',
+          description: 'Account id from list_accounts. Optional for list_messages, get_message, and sent_messages — when omitted, the default account is used.',
         },
         folder: {
           type: 'string',
@@ -103,36 +103,27 @@ export function mailQueryTool(ctx, handleRequest, isEnabled) {
             break;
           }
           case 'list_messages': {
-            if (!a.accountId) {
-              return { status: 'error', message: 'accountId is required for list_messages.' };
-            }
             const limit = Math.max(1, Math.min(100, Number(a.limit) || 20));
             data = await call('listMessages', {
-              id: a.accountId,
+              id: a.accountId || undefined,
               folder: a.folder || 'INBOX',
               limit,
             });
             break;
           }
           case 'get_message': {
-            if (!a.accountId) {
-              return { status: 'error', message: 'accountId is required for get_message.' };
-            }
             if (!a.uid) {
               return { status: 'error', message: 'uid is required for get_message.' };
             }
             data = await call('getMessage', {
-              id: a.accountId,
+              id: a.accountId || undefined,
               uid: a.uid,
               folder: a.folder || 'INBOX',
             });
             break;
           }
           case 'sent_messages': {
-            if (!a.accountId) {
-              return { status: 'error', message: 'accountId is required for sent_messages.' };
-            }
-            data = await call('sentMessages', { id: a.accountId });
+            data = await call('sentMessages', { id: a.accountId || undefined });
             break;
           }
           default:
@@ -205,7 +196,7 @@ export function mailSendTool(ctx, handleRequest, isEnabled) {
       properties: {
         accountId: {
           type: 'string',
-          description: 'Account id to send from. Get it from mail_query with action=list_accounts.',
+          description: 'Account id to send from. Get it from mail_query with action=list_accounts; optional — defaults to the default account when omitted.',
         },
         to: {
           type: 'string',
@@ -220,7 +211,7 @@ export function mailSendTool(ctx, handleRequest, isEnabled) {
           description: 'Plain-text email body.',
         },
       },
-      required: ['accountId', 'to', 'body'],
+      required: ['to', 'body'],
     },
     output: {
       schema: {
@@ -237,14 +228,13 @@ export function mailSendTool(ctx, handleRequest, isEnabled) {
 
       try {
         const a = args || {};
-        if (!a.accountId) return { status: 'error', message: 'accountId is required.' };
         const to = String(a.to || '').trim();
         if (!to) return { status: 'error', message: 'to is required.' };
         const body = typeof a.body === 'string' ? a.body : '';
         if (!body.trim()) return { status: 'error', message: 'body is required.' };
 
         const result = await call('sendMessage', {
-          id: a.accountId,
+          id: a.accountId || undefined,
           to,
           subject: String(a.subject || ''),
           body,

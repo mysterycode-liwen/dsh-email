@@ -17,3 +17,13 @@ node_modules/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Sogou IME scratch files (accidentally captured in this directory)
+sgim_*.bin
+*user.config
+share.config
+inputstat.dat
+*local.stat
+*image.*.db
+%SystemDrive%/
+Backup/

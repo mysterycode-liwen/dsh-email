@@ -325,6 +325,11 @@ window.__ModuleLoader__.load({
       batchFailed: '，{n} 封失败',
       rename: '重命名',
       renameHint: '名称只在本机显示，默认用邮箱前缀。',
+      setDefault: '设为默认',
+      defaultAccount: '默认账号',
+      defaultBadge: '默认',
+      defaultSet: '已设为默认账号。',
+      defaultHint: '默认账号用于打开邮件面板时的初始选择，以及未指定账号时的 AI 邮件工具。',
       noSubject: '(无主题)',
       ok: '成功',
       failed: '失败',
@@ -514,6 +519,11 @@ window.__ModuleLoader__.load({
       batchFailed: ', {n} failed',
       rename: 'Rename',
       renameHint: 'The name is local to this machine; it defaults to the mailbox prefix.',
+      setDefault: 'Set as default',
+      defaultAccount: 'Default account',
+      defaultBadge: 'Default',
+      defaultSet: 'Default account updated.',
+      defaultHint: 'The default account is selected when the panel opens and used by AI mail tools when no account is specified.',
       noSubject: '(no subject)',
       ok: 'OK',
       failed: 'Failed',
@@ -720,6 +730,7 @@ window.__ModuleLoader__.load({
       '.dsh-mail-input:focus, .dsh-mail-textarea:focus, .dsh-mail-selectinput:focus { outline:none; border-color:var(--dsw-alias-brand-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); background:var(--dsw-alias-bg-layer-1); }',
       '.dsh-mail-textarea { min-height:200px; resize:vertical; line-height:1.6; }',
       '.dsh-mail-hint { font-size:11.5px; color:var(--dsw-alias-label-secondary); line-height:1.6; }',
+      '.dsh-mail-defaultbadge { display:inline-flex; align-items:center; gap:4px; flex:none; padding:2px 8px; border-radius:999px; font-size:10.5px; font-weight:700; background:color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); color:var(--dsw-alias-brand-primary); border:1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 32%, transparent); }',
 
       /* attachments */
       '.dsh-mail-attachbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; }',
@@ -1327,6 +1338,7 @@ window.__ModuleLoader__.load({
       speaker: 'M11 5L6 9H3v6h3l5 4V5zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12',
       bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9zM13.7 21a2 2 0 0 1-3.4 0',
       both: 'M12 3a5 5 0 0 0-5 5c0 6-2.5 6-2.5 8h15C19.5 14 17 14 17 8a5 5 0 0 0-5-5zM10 21h4',
+      star: 'M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9z',
     };
     function Ico(props) {
       // Rendered as a React component via h(Ico, { name, size }); the first
@@ -1720,10 +1732,29 @@ window.__ModuleLoader__.load({
       async function refreshAccounts() {
         try {
           const data = await rpc('listAccounts');
-          setAccounts(data.accounts || []);
-          if (!activeId && data.accounts && data.accounts.length) setActiveId(data.accounts[0].id);
+          const list = data.accounts || [];
+          setAccounts(list);
+          // On first load (or after the active account was deleted), open the
+          // user's chosen default account instead of the first sorted one.
+          if (!list.some(a => a.id === activeId)) {
+            const defId = data.defaultAccountId || (list.find(a => a.isDefault) || {}).id || (list[0] || {}).id || '';
+            if (defId) setActiveId(defId);
+          }
         } catch (e) {
           reportError(e);
+        }
+      }
+
+      async function setDefaultAccount(id) {
+        setBusy(true);
+        try {
+          await rpc('setDefaultAccount', { id });
+          await refreshAccounts();
+          notify('success', t('defaultSet'));
+        } catch (e) {
+          reportError(e);
+        } finally {
+          setBusy(false);
         }
       }
 
@@ -2405,7 +2436,7 @@ window.__ModuleLoader__.load({
                 className: 'dsh-mail-accountdrop',
                 value: activeId,
                 onChange: id => switchAccount(id),
-                options: accounts.map(a => ({ value: a.id, label: a.name + ' · ' + a.username })),
+                options: accounts.map(a => ({ value: a.id, label: a.name + ' · ' + a.username + (a.isDefault ? '（' + t('defaultBadge') + '）' : '') })),
               })
             : h('span', { className: 'dsh-mail-hint' }, t('noAccounts')),
           h('span', { className: 'dsh-mail-spacer' }),
@@ -2632,7 +2663,10 @@ window.__ModuleLoader__.load({
                         onChange: e => setRenameDraft(e.target.value),
                         onKeyDown: e => { if (e.key === 'Enter') commitRename(a.id); if (e.key === 'Escape') cancelRename(); },
                       })
-                    : h('div', { style: { fontWeight: 650 } }, a.name || a.username),
+                    : h('div', { style: { fontWeight: 650, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                        h('span', null, a.name || a.username),
+                        a.isDefault ? h('span', { className: 'dsh-mail-defaultbadge' }, h(Ico, { name: 'check', size: 11 }), t('defaultBadge')) : null
+                      ),
                   h('div', { className: 'dsh-mail-hint' }, a.username)
                 )
               ),
@@ -2646,6 +2680,9 @@ window.__ModuleLoader__.load({
                     )
                   )
                 : h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+                    a.isDefault
+                      ? h('button', { className: 'dsh-mail-btn dsh-mail-btn-primary', disabled: true, title: t('defaultHint') }, h(Ico, { name: 'check', size: 14 }), t('defaultAccount'))
+                      : h('button', { className: 'dsh-mail-btn', onClick: () => setDefaultAccount(a.id), disabled: busy, title: t('defaultHint') }, h(Ico, { name: 'star', size: 14 }), t('setDefault')),
                     h('button', { className: 'dsh-mail-btn', onClick: () => testAccount(a.id), disabled: busy }, h(Ico, { name: 'check', size: 14 }), t('test')),
                     h('button', { className: 'dsh-mail-btn', onClick: () => startRename(a), disabled: busy }, h(Ico, { name: 'compose', size: 14 }), t('rename')),
                     h('button', { className: 'dsh-mail-btn', onClick: () => { switchAccount(a.id); navTo('inbox'); } }, h(Ico, { name: 'inbox', size: 14 }), t('inbox')),

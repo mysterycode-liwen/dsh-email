@@ -78,6 +78,9 @@ async function readSettings(ctx) {
   return {
     agentMailAccess: data.agentMailAccess === true,
     agentMailSend: data.agentMailSend === true,
+    // Account selected when the panel opens or when an AI tool omits accountId.
+    // Empty string means "first account in the sorted list".
+    defaultAccountId: typeof data.defaultAccountId === 'string' ? data.defaultAccountId : '',
     // New-mail alerts are on by default. Delivery is via the desktop pet
     // (default), a browser system notification, or both.
     notifyEnabled: data.notifyEnabled !== false,
@@ -90,9 +93,14 @@ async function readSettings(ctx) {
 async function writeSettings(ctx, value) {
   const input = value && typeof value === 'object' ? value : {};
   const rawInterval = Number(input.notifyInterval);
+  // Preserve the default account when the Settings UI writes only its own keys.
+  const current = await readSettings(ctx);
   const next = {
     agentMailAccess: input.agentMailAccess === true,
     agentMailSend: input.agentMailSend === true,
+    defaultAccountId: input.defaultAccountId === undefined
+      ? current.defaultAccountId
+      : String(input.defaultAccountId || ''),
     notifyEnabled: input.notifyEnabled !== false,
     notifyInterval: Number.isFinite(rawInterval) ? Math.min(3600, Math.max(15, Math.round(rawInterval))) : 60,
     notifyMode: ['pet', 'system', 'both'].includes(input.notifyMode) ? input.notifyMode : 'pet',
@@ -148,6 +156,21 @@ async function listAccounts(ctx) {
     accounts.push(publicAccount(id, record.payload));
   }
   return accounts.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+}
+
+// Resolve the effective default account: honor the stored id only when that
+// account still exists, otherwise fall back to the first sorted account.
+async function resolveDefaultAccountId(ctx, accounts) {
+  const list = accounts || await listAccounts(ctx);
+  if (!list.length) return '';
+  const settings = await readSettings(ctx);
+  return list.some(a => a.id === settings.defaultAccountId) ? settings.defaultAccountId : list[0].id;
+}
+
+// Only data operations (reading/sending mail, contacts) fall back to the
+// default account; mutating account operations still require an explicit id.
+async function accountIdFrom(ctx, body) {
+  return String(body.id || '') || await resolveDefaultAccountId(ctx);
 }
 
 async function getAccountPayload(ctx, id) {
@@ -275,7 +298,15 @@ async function handleRequest(ctx, request) {
       case 'setSettings':
         return json({ ok: true, settings: await writeSettings(ctx, body.value) });
       case 'listAccounts':
-        return json({ ok: true, accounts: await listAccounts(ctx) });
+      {
+        const accounts = await listAccounts(ctx);
+        const defaultAccountId = await resolveDefaultAccountId(ctx, accounts);
+        return json({
+          ok: true,
+          defaultAccountId,
+          accounts: accounts.map(a => Object.assign({}, a, { isDefault: a.id === defaultAccountId })),
+        });
+      }
       case 'saveAccount': {
         const username = String(body.username || '').trim();
         if (!username) return json({ ok: false, error: 'username is required' }, 400);
@@ -299,7 +330,20 @@ async function handleRequest(ctx, request) {
           kind: 'grant',
           payload,
         }));
+        // The very first account becomes the default automatically.
+        const accounts = await listAccounts(ctx);
+        if (accounts.length === 1) {
+          await writeSettings(ctx, Object.assign({}, await readSettings(ctx), { defaultAccountId: id }));
+        }
         return json({ ok: true, account: publicAccount(id, payload) });
+      }
+      case 'setDefaultAccount': {
+        const id = String(body.id || '');
+        if (!id) return json({ ok: false, error: 'id is required' }, 400);
+        const accounts = await listAccounts(ctx);
+        if (!accounts.some(a => a.id === id)) return json({ ok: false, error: 'account not found' }, 404);
+        const settings = await writeSettings(ctx, Object.assign({}, await readSettings(ctx), { defaultAccountId: id }));
+        return json({ ok: true, defaultAccountId: settings.defaultAccountId });
       }
       case 'renameAccount': {
         // The account label is user-chosen and local to this machine, so nothing
@@ -317,6 +361,10 @@ async function handleRequest(ctx, request) {
         const id = String(body.id || '');
         if (!id) return json({ ok: false, error: 'id is required' }, 400);
         await ctx.credentials.deleteRecord(recordKey(id));
+        const settings = await readSettings(ctx);
+        if (settings.defaultAccountId === id) {
+          await writeSettings(ctx, Object.assign({}, settings, { defaultAccountId: '' }));
+        }
         return json({ ok: true });
       }
       case 'testAccount': {
@@ -324,7 +372,7 @@ async function handleRequest(ctx, request) {
         return json(await runBridge('test', { account: bridgeAccount(payload) }));
       }
       case 'listMessages': {
-        const payload = await getAccountPayload(ctx, String(body.id || ''));
+        const payload = await getAccountPayload(ctx, await accountIdFrom(ctx, body));
         return json(await runBridge('listMessages', {
           account: bridgeAccount(payload),
           folder: body.folder || 'INBOX',
@@ -332,7 +380,7 @@ async function handleRequest(ctx, request) {
         }));
       }
       case 'getMessage': {
-        const payload = await getAccountPayload(ctx, String(body.id || ''));
+        const payload = await getAccountPayload(ctx, await accountIdFrom(ctx, body));
         return json(await runBridge('getMessage', {
           account: bridgeAccount(payload),
           uid: String(body.uid || ''),
@@ -340,7 +388,7 @@ async function handleRequest(ctx, request) {
         }));
       }
       case 'deleteMessage': {
-        const payload = await getAccountPayload(ctx, String(body.id || ''));
+        const payload = await getAccountPayload(ctx, await accountIdFrom(ctx, body));
         const uid = String(body.uid || '');
         if (!uid) return json({ ok: false, error: 'uid is required' }, 400);
         return json(await runBridge('deleteMessage', {
@@ -350,7 +398,7 @@ async function handleRequest(ctx, request) {
         }));
       }
       case 'setMessageSeen': {
-        const payload = await getAccountPayload(ctx, String(body.id || ''));
+        const payload = await getAccountPayload(ctx, await accountIdFrom(ctx, body));
         const uid = String(body.uid || '');
         if (!uid) return json({ ok: false, error: 'uid is required' }, 400);
         return json(await runBridge('setMessageSeen', {
@@ -361,7 +409,7 @@ async function handleRequest(ctx, request) {
         }));
       }
       case 'deleteSentMessage': {
-        const id = String(body.id || '');
+        const id = await accountIdFrom(ctx, body);
         const uid = String(body.uid || '');
         const folder = String(body.folder || '');
         const itemId = String(body.itemId || '');
@@ -389,7 +437,7 @@ async function handleRequest(ctx, request) {
         return json({ ok: true, localOnly: true, pruned });
       }
       case 'getAttachment': {
-        const payload = await getAccountPayload(ctx, String(body.id || ''));
+        const payload = await getAccountPayload(ctx, await accountIdFrom(ctx, body));
         return json(await runBridge('getAttachment', {
           account: bridgeAccount(payload),
           uid: String(body.uid || ''),
@@ -398,7 +446,7 @@ async function handleRequest(ctx, request) {
         }));
       }
       case 'sendMessage': {
-        const id = String(body.id || '');
+        const id = await accountIdFrom(ctx, body);
         const payload = await getAccountPayload(ctx, id);
         const to = String(body.to || '').trim();
         if (!to) return json({ ok: false, error: 'to is required' }, 400);
@@ -447,7 +495,7 @@ async function handleRequest(ctx, request) {
         return json(result);
       }
       case 'sentMessages': {
-        const id = String(body.id || '');
+        const id = await accountIdFrom(ctx, body);
         const payload = await getAccountPayload(ctx, id);
         // Read Sent from the mail server so mails sent on other devices show up.
         try {
@@ -473,12 +521,12 @@ async function handleRequest(ctx, request) {
         return json({ ok: true, sent: Array.isArray(store.sent) ? store.sent : [] });
       }
       case 'listContacts': {
-        const id = String(body.id || '');
+        const id = await accountIdFrom(ctx, body);
         const store = await readData(ctx, contactsKey(id), { contacts: [] });
         return json({ ok: true, contacts: Array.isArray(store.contacts) ? store.contacts : [] });
       }
       case 'saveContact': {
-        const id = String(body.id || '');
+        const id = await accountIdFrom(ctx, body);
         const email = String(body.email || '').trim().toLowerCase();
         if (!email || !email.includes('@')) return json({ ok: false, error: 'valid email is required' }, 400);
         const emailLower = c => String(c.email || '').toLowerCase();
@@ -492,7 +540,7 @@ async function handleRequest(ctx, request) {
         return json({ ok: true, contacts: list });
       }
       case 'deleteContact': {
-        const id = String(body.id || '');
+        const id = await accountIdFrom(ctx, body);
         const email = String(body.email || '').trim().toLowerCase();
         const store = await readData(ctx, contactsKey(id), { contacts: [] });
         const list = (Array.isArray(store.contacts) ? store.contacts : [])
