@@ -56,5 +56,37 @@ class DecodeTests(unittest.TestCase):
         self.assertIn("data:image/png;base64,AAAA", safe)
 
 
+class NetEaseIdTests(unittest.TestCase):
+    def test_imap_client_id_sent_for_netease(self):
+        class FakeClient:
+            def __init__(self):
+                self.calls = []
+
+            def _simple_command(self, name, arg):
+                self.calls.append((name, arg))
+                return ("OK", [b"ID completed"])
+
+        c = FakeClient()
+        bridge._imap_client_id(c, {"imapHost": "imap.163.com", "username": "someone@163.com"})
+        self.assertEqual(len(c.calls), 1)
+        self.assertEqual(c.calls[0][0], "ID")
+        self.assertIn('"name" "DeepSeek Harness Mail"', c.calls[0][1])
+        self.assertIn("AUTH", bridge.imaplib.Commands["ID"])
+
+    def test_imap_client_id_skipped_for_other_hosts(self):
+        class FakeClient:
+            def __init__(self):
+                self.calls = []
+
+            def _simple_command(self, name, arg):
+                self.calls.append((name, arg))
+                return ("OK", [])
+
+        for host, user in [("imap.qq.com", "a@qq.com"), ("imap.gmail.com", "a@gmail.com")]:
+            c = FakeClient()
+            bridge._imap_client_id(c, {"imapHost": host, "username": user})
+            self.assertEqual(c.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

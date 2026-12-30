@@ -374,7 +374,40 @@ def imap_connect(acc):
                 "IMAP STARTTLS failed: %s — enable TLS and use port 993, or use a server that supports STARTTLS" % exc
             )
     client.login(acc["username"], acc["authCode"])
+    _imap_client_id(client, acc)
     return client
+
+
+# NetEase (163 / 126 / yeah.net / 188) requires RFC 2971 ID before SELECT or
+# FETCH; without it every folder command fails with "Unsafe Login. Please
+# contact kefu@188.com for help". Python's imaplib does not implement ID, so
+# register it and send a minimal client identifier after login.
+_NETEASE_DOMAINS = ("163.com", "126.com", "yeah.net", "188.com")
+
+
+def _imap_client_id(client, acc):
+    host = (acc.get("imapHost") or "").lower()
+    user = (acc.get("username") or "").lower().rsplit("@", 1)[-1]
+    hit = False
+    for domain in _NETEASE_DOMAINS:
+        if host == domain or host.endswith("." + domain) or user == domain or user.endswith("." + domain):
+            hit = True
+            break
+    if not hit:
+        return
+    if "ID" not in imaplib.Commands:
+        imaplib.Commands["ID"] = ("AUTH", "SELECTED")
+    fields = (
+        ("name", "DeepSeek Harness Mail"),
+        ("version", "1.6.1"),
+        ("vendor", "DeepSeek Harness"),
+        ("contact", acc.get("username") or ""),
+    )
+    parts = ['"%s" "%s"' % (k.replace('"', ''), v.replace('"', '')) for k, v in fields]
+    try:
+        client._simple_command("ID", "(" + " ".join(parts) + ")")
+    except Exception:
+        pass
 
 
 def smtp_connect(acc):
