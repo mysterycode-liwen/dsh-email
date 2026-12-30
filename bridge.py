@@ -507,33 +507,32 @@ def _mailbox_variants(name):
 
 
 def _folder_entries(client):
-    """Parse IMAP LIST into [(name, flags)] robustly.
+    """Parse IMAP LIST into [(name, flags)].
 
     IMAP LIST looks like:  (\\HasNoChildren \\Sent) "/" "Sent Items"
     The mailbox name is everything AFTER the delimiter and may itself contain
-    spaces, so it must never be found by splitting on whitespace.
+    spaces, so it must never be found by splitting on whitespace. A failed
+    LIST raises instead of returning an empty list, so callers can report the
+    server's real error instead of silently pretending no folders exist.
     """
     entries = []
-    try:
-        typ, boxes = client.list()
-        if typ != "OK":
-            return entries
-        for box in boxes or []:
-            text = box.decode("utf-8", errors="replace") if isinstance(box, bytes) else str(box)
-            # Strip an optional "* LIST " / "* XLIST " status prefix.
-            text = re.sub(r"^\s*\*\s+(?:X?LIST)\s+", "", text, flags=re.IGNORECASE)
-            # flags (...) | delimiter ("x" or NIL) | mailbox name (rest)
-            m = re.match(r'^\s*(\(([^)]*)\))?\s*("(?:[^"\\]|\\.)*"|NIL)\s+(.+?)\s*$', text)
-            if not m:
-                continue
-            flags = m.group(2) or ""
-            name = m.group(4).strip()
-            if len(name) >= 2 and name[0] == '"' and name[-1] == '"':
-                name = name[1:-1].replace('\\"', '"').replace('\\\\', '\\')
-            if name:
-                entries.append((_imap_utf7_decode(name), flags))
-    except Exception:
-        pass
+    typ, boxes = client.list()
+    if typ != "OK":
+        raise RuntimeError("IMAP LIST failed: %s" % imap_data_text(boxes))
+    for box in boxes or []:
+        text = box.decode("utf-8", errors="replace") if isinstance(box, bytes) else str(box)
+        # Strip an optional "* LIST " / "* XLIST " status prefix.
+        text = re.sub(r"^\s*\*\s+(?:X?LIST)\s+", "", text, flags=re.IGNORECASE)
+        # flags (...) | delimiter ("x" or NIL) | mailbox name (rest)
+        m = re.match(r'^\s*(\(([^)]*)\))?\s*("(?:[^"\\]|\\.)*"|NIL)\s+(.+?)\s*$', text)
+        if not m:
+            continue
+        flags = m.group(2) or ""
+        name = m.group(4).strip()
+        if len(name) >= 2 and name[0] == '"' and name[-1] == '"':
+            name = name[1:-1].replace('\\"', '"').replace('\\\\', '\\')
+        if name:
+            entries.append((_imap_utf7_decode(name), flags))
     return entries
 
 

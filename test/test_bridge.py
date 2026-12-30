@@ -88,5 +88,46 @@ class NetEaseIdTests(unittest.TestCase):
             self.assertEqual(c.calls, [])
 
 
+class FolderEntriesTests(unittest.TestCase):
+    def test_list_failure_raises_with_server_message(self):
+        class FakeClient:
+            def list(self):
+                return ("NO", [b"BAD [AUTHENTICATIONFAILED] Unsafe Login"])
+
+        with self.assertRaises(RuntimeError) as cm:
+            bridge._folder_entries(FakeClient())
+        self.assertIn("Unsafe Login", str(cm.exception))
+
+    def test_list_transport_error_propagates(self):
+        class FakeClient:
+            def list(self):
+                raise OSError("connection reset")
+
+        with self.assertRaises(OSError):
+            bridge._folder_entries(FakeClient())
+
+    def test_parses_sent_folder_and_flags(self):
+        class FakeClient:
+            def list(self):
+                return ("OK", [b'(\\HasNoChildren \\Sent) "/" "Sent Items"'])
+
+        self.assertEqual(bridge._folder_entries(FakeClient()), [("Sent Items", "\\HasNoChildren \\Sent")])
+
+    def test_list_sent_surfaces_folder_error(self):
+        class FakeClient:
+            def list(self):
+                return ("NO", [b"Unsafe Login"])
+
+        acc = {"username": "a@163.com", "imapHost": "imap.163.com"}
+        orig = bridge.imap_connect
+        bridge.imap_connect = lambda account: FakeClient()
+        try:
+            out = bridge.op_list_sent({"account": acc})
+        finally:
+            bridge.imap_connect = orig
+        self.assertFalse(out["ok"])
+        self.assertIn("Unsafe Login", out["error"])
+
+
 if __name__ == "__main__":
     unittest.main()
