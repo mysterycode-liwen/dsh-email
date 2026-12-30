@@ -129,5 +129,41 @@ class FolderEntriesTests(unittest.TestCase):
         self.assertIn("Unsafe Login", out["error"])
 
 
+class SnippetTests(unittest.TestCase):
+    def test_part_mime_headers_fold_without_double_decode(self):
+        hdr = b"From: a@example.com\r\nSubject: hi\r\n\r\n"
+        body = (b"Content-Type: text/plain; charset=UTF-8\r\n"
+                b"Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+                + "提莫 您好！".encode("utf-8"))
+        msg = bridge._assemble_summary_message(hdr, body)
+        self.assertEqual(bridge._summary_snippet(msg), "提莫 您好！")
+
+    def test_html_body_with_css_and_data_uri_leaves_no_code(self):
+        hdr = b"From: a@example.com\r\nSubject: hi\r\n\r\n"
+        html = ('<html><head><style>.divStyle { color: red; }</style></head>'
+                '<body>尊敬的用户：验证码 123456<br>'
+                '&lt;img width="100%" src="data:image/png;base64,iVBORw0KGgoAAA="&gt;'
+                '</body></html>').encode("utf-8")
+        body = (b'Content-Type: text/html; charset="UTF-8"\r\n\r\n'
+                + html)
+        msg = bridge._assemble_summary_message(hdr, body)
+        snippet = bridge._summary_snippet(msg)
+        self.assertIn("验证码 123456", snippet)
+        self.assertNotIn("divStyle", snippet)
+        self.assertNotIn("base64", snippet)
+        self.assertNotIn("<img", snippet)
+
+    def test_mime_boundary_not_in_snippet(self):
+        hdr = b"From: a@example.com\r\nSubject: hi\r\n\r\n"
+        body = ("--b3a99005ff395a9725563a4bd4c\r\n"
+                "Content-Type: text/plain; charset=UTF-8\r\n"
+                "Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+                "亲爱的用户：\r\n\r\n--b3a99005ff395a9725563a4bd4c--").encode("utf-8")
+        msg = bridge._assemble_summary_message(hdr, body)
+        snippet = bridge._summary_snippet(msg)
+        self.assertIn("亲爱的用户", snippet)
+        self.assertNotIn("b3a99005", snippet)
+
+
 if __name__ == "__main__":
     unittest.main()

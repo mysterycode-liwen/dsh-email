@@ -75,6 +75,7 @@ const SETTINGS_KEY = 'mail-settings/main';
 async function readSettings(ctx) {
   const data = await readData(ctx, SETTINGS_KEY, {});
   const rawInterval = Number(data.notifyInterval);
+  const rawPageSize = Number(data.pageSize);
   return {
     agentMailAccess: data.agentMailAccess === true,
     agentMailSend: data.agentMailSend === true,
@@ -87,12 +88,16 @@ async function readSettings(ctx) {
     // Clamp to 15s..3600s; 60s default. Keeps IMAP polling reasonable.
     notifyInterval: Number.isFinite(rawInterval) ? Math.min(3600, Math.max(15, Math.round(rawInterval))) : 60,
     notifyMode: ['pet', 'system', 'both'].includes(data.notifyMode) ? data.notifyMode : 'pet',
+    // Inbox messages shown per page (5..100, 25 default).
+    pageSize: Number.isFinite(rawPageSize) && rawPageSize > 0
+      ? Math.min(100, Math.max(5, Math.round(rawPageSize))) : 25,
   };
 }
 
 async function writeSettings(ctx, value) {
   const input = value && typeof value === 'object' ? value : {};
   const rawInterval = Number(input.notifyInterval);
+  const rawPageSize = Number(input.pageSize);
   // Preserve the default account when the Settings UI writes only its own keys.
   const current = await readSettings(ctx);
   const next = {
@@ -104,6 +109,10 @@ async function writeSettings(ctx, value) {
     notifyEnabled: input.notifyEnabled !== false,
     notifyInterval: Number.isFinite(rawInterval) ? Math.min(3600, Math.max(15, Math.round(rawInterval))) : 60,
     notifyMode: ['pet', 'system', 'both'].includes(input.notifyMode) ? input.notifyMode : 'pet',
+    pageSize: input.pageSize === undefined
+      ? current.pageSize
+      : (Number.isFinite(rawPageSize) && rawPageSize > 0
+        ? Math.min(100, Math.max(5, Math.round(rawPageSize))) : 25),
   };
   await writeData(ctx, SETTINGS_KEY, next);
   return next;
@@ -376,7 +385,8 @@ async function handleRequest(ctx, request) {
         return json(await runBridge('listMessages', {
           account: bridgeAccount(payload),
           folder: body.folder || 'INBOX',
-          limit: Number(body.limit) || 20,
+          limit: Number(body.limit) || 100,
+          offset: Number(body.offset) || 0,
         }));
       }
       case 'getMessage': {

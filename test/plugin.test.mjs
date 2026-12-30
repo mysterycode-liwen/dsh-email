@@ -90,6 +90,7 @@ test('settings defaults and partial setSettings preserves defaultAccountId', asy
   assert.equal(initial.data.settings.notifyInterval, 60);
   assert.equal(initial.data.settings.notifyMode, 'pet');
   assert.equal(initial.data.settings.defaultAccountId, '');
+  assert.equal(initial.data.settings.pageSize, 25);
 
   const id = await addAccount(ctx, 'a@example.com', 'A');
   await post(ctx, 'setDefaultAccount', { id });
@@ -98,7 +99,19 @@ test('settings defaults and partial setSettings preserves defaultAccountId', asy
   assert.equal(changed.data.settings.notifyInterval, 120);
   assert.equal(changed.data.settings.defaultAccountId, id, 'setSettings must not wipe defaultAccountId');
   assert.equal(changed.data.settings.notifyMode, 'pet');
+  assert.equal(changed.data.settings.pageSize, 25, 'partial setSettings must preserve pageSize');
   assertNoSecret(changed.data, ctx);
+});
+
+test('pageSize setting is clamped to 5..100', async () => {
+  const ctx = makeCtx();
+  const low = await post(ctx, 'setSettings', { value: { pageSize: 1 } });
+  assert.equal(low.data.settings.pageSize, 5);
+  const high = await post(ctx, 'setSettings', { value: { pageSize: 999 } });
+  assert.equal(high.data.settings.pageSize, 100);
+  const ok = await post(ctx, 'setSettings', { value: { pageSize: 40 } });
+  assert.equal(ok.data.settings.pageSize, 40);
+  assert.equal((await post(ctx, 'getSettings')).data.settings.pageSize, 40);
 });
 
 test('first saved account becomes default; listAccounts marks isDefault', async () => {

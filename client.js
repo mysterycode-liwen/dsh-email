@@ -7,6 +7,11 @@ window.__ModuleLoader__.load({
 
     const NS = 'dsh-mail';
     const API = '/api/dsh-mail';
+    const DEFAULT_PAGE_SIZE = 25;
+    function clampPageSize(n) {
+      const v = Number(n);
+      return Number.isFinite(v) && v > 0 ? Math.min(100, Math.max(5, Math.round(v))) : DEFAULT_PAGE_SIZE;
+    }
     // ---- Credential-vault bridge client (self-contained, zero deps) ----
     // Enables "fill from vault" only when the credential-vault plugin is installed.
     // Uninstalled -> isAvailable() false -> the feature silently hides.
@@ -290,6 +295,13 @@ window.__ModuleLoader__.load({
       filterRead: '已读',
       noFiltered: '没有符合条件的邮件。',
       loading: '加载中…',
+      prevPage: '上一页',
+      nextPage: '下一页',
+      pageInfo: '第 {page} / {pages} 页 · 共 {total} 封',
+      pageSizeSectionTitle: '邮件列表',
+      pageSizeHint: '设置收件箱每页显示的邮件数量，保存后立即生效。',
+      pageSizeLabel: '每页显示',
+      pageSizeUnit: '封 / 页',
       selectAccount: '请选择一个账号。',
       qq: 'QQ 邮箱',
       netease: '网易 163',
@@ -484,6 +496,13 @@ window.__ModuleLoader__.load({
       filterRead: 'Read',
       noFiltered: 'No messages match this filter.',
       loading: 'Loading…',
+      prevPage: 'Previous',
+      nextPage: 'Next',
+      pageInfo: 'Page {page} / {pages} · {total} total',
+      pageSizeSectionTitle: 'Message list',
+      pageSizeHint: 'Choose how many inbox messages appear per page. Takes effect right after saving.',
+      pageSizeLabel: 'Messages per page',
+      pageSizeUnit: 'per page',
       selectAccount: 'Select an account.',
       qq: 'QQ Mail',
       netease: 'NetEase 163',
@@ -699,6 +718,15 @@ window.__ModuleLoader__.load({
 
       /* message list */
       '.dsh-mail-list { flex:1; min-height:0; overflow:auto; padding:8px 10px 20px; }',
+      '.dsh-mail-inboxlist { display:flex; flex-direction:column; flex:1; min-height:0; }',
+      '.dsh-mail-pager { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:6px; padding:10px 12px 16px; border-top:1px solid var(--dsw-alias-border-l1); }',
+      '.dsh-mail-pagenums { display:flex; align-items:center; gap:4px; }',
+      '.dsh-mail-pagebtn, .dsh-mail-pagenum { min-width:30px; height:28px; padding:0 9px; border-radius:8px; border:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); font-size:12px; cursor:pointer; transition:background .15s, color .15s, border-color .15s; }',
+      '.dsh-mail-pagebtn:hover:not(:disabled), .dsh-mail-pagenum:hover:not(:disabled) { background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); border-color:color-mix(in srgb, var(--dsw-alias-brand-primary) 32%, transparent); color:var(--dsw-alias-brand-primary); }',
+      '.dsh-mail-pagenum.is-active { background:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-bg-base); font-weight:700; }',
+      '.dsh-mail-pagebtn:disabled, .dsh-mail-pagenum:disabled { opacity:.45; cursor:not-allowed; }',
+      '.dsh-mail-pageellipsis { padding:0 2px; color:var(--dsw-alias-label-secondary); font-size:12px; }',
+      '.dsh-mail-pagetotal { margin-left:6px; color:var(--dsw-alias-label-secondary); font-size:11px; white-space:nowrap; }',
       '.dsh-mail-list::-webkit-scrollbar, .dsh-mail-scroll::-webkit-scrollbar { width:8px; height:8px; }',
       '.dsh-mail-list::-webkit-scrollbar-thumb, .dsh-mail-scroll::-webkit-scrollbar-thumb { background:color-mix(in srgb, var(--dsw-alias-label-secondary) 22%, transparent); border-radius:8px; border:2px solid transparent; background-clip:padding-box; }',
       '.dsh-mail-list::-webkit-scrollbar-thumb:hover, .dsh-mail-scroll::-webkit-scrollbar-thumb:hover { background:color-mix(in srgb, var(--dsw-alias-label-secondary) 38%, transparent); background-clip:padding-box; }',
@@ -1242,6 +1270,7 @@ window.__ModuleLoader__.load({
             notifyEnabled: data.settings.notifyEnabled !== false,
             notifyInterval: Number(data.settings.notifyInterval) || 60,
             notifyMode: data.settings.notifyMode || 'pet',
+            pageSize: clampPageSize(data.settings.pageSize),
           };
         }
       } catch { /* keep current settings */ }
@@ -1558,6 +1587,10 @@ window.__ModuleLoader__.load({
       const [translating, setTranslating] = useState(false);
       const [busy, setBusy] = useState(false);
       const [loadingMessages, setLoadingMessages] = useState(false);
+      const [loadingMore, setLoadingMore] = useState(false);
+      const [totalCount, setTotalCount] = useState(0);
+      const [page, setPage] = useState(1);
+      const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
       const [loadingSent, setLoadingSent] = useState(false);
       const [loadingContacts, setLoadingContacts] = useState(false);
       const [refreshState, setRefreshState] = useState('idle'); // idle | loading | ok | error
@@ -1649,8 +1682,22 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!PERSIST.accounts) refreshAccounts();
         const off = MAIL_EVENTS.subscribe((ids, freshByAccount) => onMailRef.current(ids, freshByAccount));
+        const onSettings = (e) => {
+          const next = clampPageSize(e && e.detail && e.detail.pageSize);
+          setPageSize(next);
+          void loadMessages(false, 1);
+        };
+        window.addEventListener('dsh-mail:settings-changed', onSettings);
+        fetch(API, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ op: 'getSettings' }),
+        }).then(r => r.json()).then(data => {
+          if (data && data.ok && data.settings && data.settings.pageSize)
+            setPageSize(clampPageSize(data.settings.pageSize));
+        }).catch(() => {});
         return () => {
           off();
+          window.removeEventListener('dsh-mail:settings-changed', onSettings);
           if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
         };
       }, []);
@@ -1758,23 +1805,30 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function loadMessages(showProgress) {
+      async function loadMessages(showProgress, targetPage) {
         if (!activeId) return false;
         // Collapse overlapping refreshes (account switch vs. new-mail event)
         // into one request per account instead of opening duplicate sessions.
+        const wanted = Math.max(1, Number(targetPage) || 1);
         const inflight = inflightRef.current;
-        if (inflight.messages && inflight.messages.id === activeId) return inflight.messages.promise;
+        if (inflight.messages && inflight.messages.id === activeId && inflight.messages.page === wanted)
+          return inflight.messages.promise;
         // Cache-first: if we already have this account's list, keep it visible
         // while the fresh list loads in the background (no blank/Loading flash).
         const cached = cache[activeId];
         if (showProgress !== false) setLoadingMessages(!(cached && cached.length));
+        else setLoadingMore(true);
         const id = activeId;
         const promise = (async () => {
           try {
-            const data = await rpc('listMessages', { id, limit: 25 });
+            const data = await rpc('listMessages', { id, limit: pageSize, offset: (wanted - 1) * pageSize });
             const fresh = data.messages || [];
             // Only the active account's reply may update the visible list.
-            if (activeIdRef.current === id) setMessages(fresh);
+            if (activeIdRef.current === id) {
+              setMessages(fresh);
+              setPage(wanted);
+              setTotalCount(Number(data.total) || fresh.length);
+            }
             setCache(prev => Object.assign({}, prev, { [id]: fresh }));
             return true;
           } catch (e) {
@@ -1782,13 +1836,15 @@ window.__ModuleLoader__.load({
             return false;
           } finally {
             setLoadingMessages(false);
+            setLoadingMore(false);
           }
         })();
-        inflight.messages = { id, promise };
+        inflight.messages = { id, page: wanted, promise };
         try {
           return await promise;
         } finally {
-          if (inflight.messages && inflight.messages.id === id) inflight.messages = null;
+          if (inflight.messages && inflight.messages.id === id && inflight.messages.page === wanted)
+            inflight.messages = null;
         }
       }
 
@@ -1854,6 +1910,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!activeId) {
           setMessages([]);
+          setTotalCount(0);
           setSent([]);
           setContacts([]);
           setDetail(null);
@@ -1865,6 +1922,7 @@ window.__ModuleLoader__.load({
           // the background. Only clear when there is no cache for the account.
           const cached = cache[activeId];
           setMessages(cached || []);
+          setTotalCount((cached || []).length);
           setSent([]);
           setContacts([]);
           setDetail(null);
@@ -2337,7 +2395,7 @@ window.__ModuleLoader__.load({
         try {
           if (view === 'sent') ok = await loadSent();
           else if (view === 'contacts') ok = await loadContacts();
-          else ok = await loadMessages();
+          else ok = await loadMessages(undefined, page);
         } catch (e) {
           reportError(e);
           ok = false;
@@ -2375,6 +2433,40 @@ window.__ModuleLoader__.load({
         { key: 'accounts', icon: 'accounts', label: t('accounts') },
       ];
       const isList = view === 'inbox' || view === 'sent' || view === 'contacts' || view === 'accounts';
+      const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+      const safePage = Math.min(page, totalPages);
+      const pagerDisabled = loadingMore || loadingMessages;
+      const pageNums = [];
+      if (totalPages > 1) {
+        const start = Math.max(1, Math.min(safePage - 2, totalPages - 4));
+        const end = Math.min(totalPages, start + 4);
+        if (start > 1) { pageNums.push(1); if (start > 2) pageNums.push('…'); }
+        for (let p = start; p <= end; p++) pageNums.push(p);
+        if (end < totalPages) { if (end < totalPages - 1) pageNums.push('…'); pageNums.push(totalPages); }
+      }
+      const inboxPager = totalPages > 1 ? h('div', { className: 'dsh-mail-pager' },
+        h('button', {
+          className: 'dsh-mail-pagebtn', type: 'button',
+          disabled: safePage <= 1 || pagerDisabled,
+          onClick: () => void loadMessages(false, safePage - 1),
+        }, t('prevPage')),
+        h('div', { className: 'dsh-mail-pagenums' },
+          pageNums.map((n, i) => typeof n === 'number'
+            ? h('button', {
+                key: 'pg' + n,
+                className: 'dsh-mail-pagenum' + (n === safePage ? ' is-active' : ''),
+                type: 'button', disabled: pagerDisabled,
+                onClick: () => void loadMessages(false, n),
+              }, String(n))
+            : h('span', { key: 'el' + i, className: 'dsh-mail-pageellipsis' }, '…'))),
+        h('button', {
+          className: 'dsh-mail-pagebtn', type: 'button',
+          disabled: safePage >= totalPages || pagerDisabled,
+          onClick: () => void loadMessages(false, safePage + 1),
+        }, t('nextPage')),
+        h('span', { className: 'dsh-mail-pagetotal' },
+          t('pageInfo').replace('{page}', String(safePage)).replace('{pages}', String(totalPages)).replace('{total}', String(totalCount)))
+      ) : null;
 
       function navTo(key) {
         setSentDetail(null);
@@ -2504,7 +2596,8 @@ window.__ModuleLoader__.load({
               ? h(Loading)
               : (filteredMessages.length === 0)
                 ? h(Empty, { icon: 'inbox', title: t('inbox'), sub: inboxFilter === 'all' ? t('noMessages') : t('noFiltered') })
-                : h('div', { className: 'dsh-mail-list' }, filteredMessages.map(m =>
+                : h('div', { className: 'dsh-mail-inboxlist' },
+                  h('div', { className: 'dsh-mail-list' }, filteredMessages.map(m =>
                   h('div', {
                     key: m.uid,
                     className: 'dsh-mail-row' + (m.seen === false ? ' is-unread' : ' dsh-mail-read') + (batchMode && selectedUids.indexOf(String(m.uid)) >= 0 ? ' is-selected' : ''),
@@ -2533,7 +2626,9 @@ window.__ModuleLoader__.load({
                     }, h(Ico, { name: 'trash', size: 14 })) : null,
                     m.seen === false ? h('span', { className: 'dsh-mail-unread', title: t('inbox') }) : null
                   )
-                ))
+                  )),
+                  inboxPager
+                )
         ),
 
         /* -------------------------------- SENT ------------------------------ */
@@ -3003,6 +3098,11 @@ window.__ModuleLoader__.load({
       '.dsh-mail-set .dsh-mail-set-select:hover:not(:disabled) { border-color:var(--dsw-alias-brand-primary); background:var(--dsw-alias-bg-layer-2); }',
       '.dsh-mail-set .dsh-mail-set-select:focus { outline:none; border-color:var(--dsw-alias-brand-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); }',
       '.dsh-mail-set .dsh-mail-set-select option { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-layer-1); }',
+      '.dsh-mail-set .dsh-mail-set-pagesize { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:12px; border:1px solid var(--dsw-alias-border-l1); border-radius:12px; background:var(--dsw-alias-bg-layer-1); }',
+      '.dsh-mail-set .dsh-mail-set-chip { min-width:34px; height:28px; padding:0 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); font-size:12px; font-weight:600; font-family:inherit; cursor:pointer; transition:background .15s, border-color .15s, color .15s; }',
+      '.dsh-mail-set .dsh-mail-set-chip:hover:not(:disabled) { border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-brand-primary); }',
+      '.dsh-mail-set .dsh-mail-set-chip.is-active { background:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-bg-base); }',
+      '.dsh-mail-set .dsh-mail-set-chip:disabled { opacity:.5; cursor:not-allowed; }',
       '.dsh-mail-set .dsh-mail-set-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:6px 16px; border:1px solid var(--dsw-alias-border-l2); border-radius:9px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); font-size:13px; font-weight:600; font-family:inherit; cursor:pointer; transition:filter .15s, transform .08s, box-shadow .15s, border-color .15s; }',
       '.dsh-mail-set .dsh-mail-set-btn:hover:not(:disabled) { filter:brightness(.97); border-color:var(--dsw-alias-brand-primary); box-shadow:0 2px 8px rgba(0,0,0,.08); }',
       '.dsh-mail-set .dsh-mail-set-btn:active:not(:disabled) { transform:translateY(1px); box-shadow:inset 0 2px 5px rgba(0,0,0,.12); }',
@@ -3071,6 +3171,7 @@ window.__ModuleLoader__.load({
               notifyEnabled: s.notifyEnabled !== false,
               notifyInterval: Number(s.notifyInterval) || 60,
               notifyMode: s.notifyMode || 'pet',
+              pageSize: clampPageSize(s.pageSize),
             };
             setStored(next);
             setDraft(next);
@@ -3128,8 +3229,10 @@ window.__ModuleLoader__.load({
             notifyEnabled: applied.notifyEnabled !== false,
             notifyInterval: Number(applied.notifyInterval) || 60,
             notifyMode: applied.notifyMode || 'pet',
+            pageSize: clampPageSize(applied.pageSize),
           };
           setSaved(true);
+          window.dispatchEvent(new CustomEvent('dsh-mail:settings-changed', { detail: applied }));
           // Poller restart is best-effort: wrap it so an error here cannot
           // retroactively fail the already-persisted save.
           try { startPoller(); } catch (e) {
@@ -3230,6 +3333,26 @@ window.__ModuleLoader__.load({
           tr('agentMailSendLabel')
         ),
         h('p', null, tr('agentMailSendHint')),
+
+        // Inbox pagination size.
+        h('h3', null, tr('pageSizeSectionTitle')),
+        h('p', null, tr('pageSizeHint')),
+        h('div', { className: 'dsh-mail-set-pagesize' },
+          h('label', { htmlFor: 'settings-dsh-mail-pagesize' }, tr('pageSizeLabel')),
+          h('input', {
+            id: 'settings-dsh-mail-pagesize', type: 'number', min: 5, max: 100, step: 5,
+            value: draft.pageSize, disabled: saving || !loaded,
+            onChange: (e) => setDraft({ ...draft, pageSize: clampPageSize(e && e.target && e.target.value) }),
+          }),
+          h('span', null, tr('pageSizeUnit')),
+          h('span', { className: 'dsh-mail-spacer' }),
+          [10, 20, 25, 50, 100].map(n => h('button', {
+            type: 'button', key: n,
+            className: 'dsh-mail-set-chip' + (Number(draft.pageSize) === n ? ' is-active' : ''),
+            disabled: saving || !loaded,
+            onClick: () => setDraft({ ...draft, pageSize: n }),
+          }, String(n)))
+        ),
 
         // New-mail notification section.
         h('h3', null, tr('notifySectionTitle')),

@@ -214,6 +214,8 @@ def html_to_text(raw_html):
     # Remove whole script/style/head blocks *including* their contents — CSS
     # rules like "a { color: ... }" leaking into snippets are the main culprit.
     text = re.sub(r"(?is)<(script|style|head|noscript)[^>]*>.*?</\1\s*>", " ", text)
+    # Some senders truncate or omit the closing </style>; drop to end of input.
+    text = re.sub(r"(?is)<\s*(?:style|script)\b[^>]*>.*\Z", " ", text)
     text = re.sub(r"(?s)<!--.*?-->", " ", text)
     text = re.sub(r"(?i)<\s*br\s*/?\s*>", "\n", text)
     text = re.sub(r"(?i)</\s*(p|div|tr|li|h[1-6]|table|section|blockquote)\s*>", "\n", text)
@@ -603,11 +605,69 @@ def _fetch_summary(msg_data):
             flags = match.group(1).decode(errors="replace")
     if header_bytes is None and body_bytes is None:
         return None, flags
+    return _assemble_summary_message(header_bytes, body_bytes), flags
+
+
+_MIME_PART_HEADER = re.compile(
+    rb"(?im)^(content-type|content-transfer-encoding|content-disposition|content-id|content-description)\s*:")
+
+
+def _assemble_summary_message(header_bytes, body_bytes):
+    """Rebuild a parseable message from HEADER.FIELDS + BODY.PEEK[1].
+
+    BODY.PEEK[1] returns the whole first MIME part, including its own MIME
+    headers (and sometimes a leading boundary line). Fold those headers into
+    the message header block so charset / transfer decoding works instead of
+    leaking raw HTML, CSS or MIME headers into the list preview.
+    """
     from email import message_from_bytes
-    # HEADER.FIELDS already ends with a blank line; one more separator keeps
-    # the body from being swallowed into the header block.
-    raw = (header_bytes or b"") + b"\r\n" + _decode_bodypeek_literal(body_bytes or b"")
-    return message_from_bytes(raw), flags
+    body = _decode_bodypeek_literal(body_bytes or b"")
+    body = re.sub(rb"^\s*--[^\r\n]*\r?\n", b"", body)
+    extra = b""
+    sep = re.search(rb"(?:\r?\n){2}", body)
+    if sep:
+        head, rest = body[:sep.start()], body[sep.end():]
+        if _MIME_PART_HEADER.search(head):
+            # _decode_bodypeek_literal already decoded base64 / quoted-printable,
+            # so do NOT re-declare Content-Transfer-Encoding (double decoding
+            # turns UTF-8 text into mojibake). Keep Content-Type for charset.
+            keep = [line for line in head.splitlines()
+                    if not re.match(rb"(?i)content-transfer-encoding\s*:", line)]
+            extra = b"\r\n".join(keep).rstrip(b"\r\n") + b"\r\n"
+            body = rest
+    base = (header_bytes or b"").rstrip(b"\r\n")
+    raw = base + b"\r\n" + extra + b"\r\n" + body
+    return message_from_bytes(raw)
+
+
+_HTML_TAG_HINT = re.compile(
+    r"(?i)<\s*(?:!doctype|html|head|body|table|tr|td|div|span|p|br|img|a|ul|li|h[1-6]|font|meta|link|style|script)\b")
+_CSS_LEAD = re.compile(r"(?is)^\s*(?:[^{};<>]+\{[^{}]*\}|[.#@*a-z][\w\s,.:#>+-]*\{|[-\w]+\s*:[^;{}]+;?)")
+
+
+def _summary_snippet(msg, limit=200):
+    """Readable plain-text preview for the mail list (no HTML/CSS/MIME code)."""
+    text = body_of(msg).strip()
+    if _HTML_TAG_HINT.search(text[:1000]):
+        text = html_to_text(text)
+    # Strip image data URIs / escaped HTML tags that survived unescaping.
+    text = re.sub(r"(?i)data:image/[^\s\"'>]+", " ", text)
+    text = re.sub(r"(?i)\bbase64,[A-Za-z0-9+/=]+", " ", text)
+    text = re.sub(r"(?s)<\s*/?\s*[a-z][^>]{0,400}>", " ", text)
+    # Malformed / unclosed <style> blocks can leave CSS rules at the start.
+    text = text[:4000]
+    for _ in range(100):
+        m = _CSS_LEAD.match(text)
+        if not m:
+            break
+        text = text[m.end():].lstrip()
+    text = re.sub(r"=\r?\n", "", text)
+    text = re.sub(r"(?im)^\s*(?:content-(?:type|transfer-encoding|disposition|description|id)|mime-version)\s*:[^\n]*\n?", "", text)
+    text = re.sub(r"(?m)^\s*--[A-Za-z0-9_-]{8,}--?\s*$", " ", text)
+    text = re.sub(r"\s*--[A-Za-z0-9_-]{16,}--?\s*$", "", text)
+    text = re.sub(r"\s*<\s*/?\s*[a-z][^>]*\Z", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:limit]
 
 
 def _full_message(client, uid):
@@ -682,17 +742,14 @@ def _fetch_summaries_bulk(client, uids):
     for key, (header_bytes, body_bytes, flags) in parts.items():
         if header_bytes is None and body_bytes is None:
             continue
-        # HEADER.FIELDS ends with a blank line; one more separator keeps the
-        # body out of the header block when reassembling the message.
-        raw = (header_bytes or b"") + b"\r\n" + _decode_bodypeek_literal(body_bytes or b"")
         try:
-            result[key] = (message_from_bytes(raw), flags)
+            result[key] = (_assemble_summary_message(header_bytes, body_bytes), flags)
         except Exception:
             pass
     return result
 
 
-def _list_messages_in(client, folder, limit):
+def _list_messages_in(client, folder, limit, offset=0):
     """List recent messages of one folder as summary dicts."""
     selected = False
     last = None
@@ -710,7 +767,13 @@ def _list_messages_in(client, folder, limit):
     if typ != "OK":
         return {"ok": False, "error": "\u641c\u7d22\u90ae\u4ef6\u5931\u8d25\uff1a%s" % imap_data_text(data), "code": "search"}
     ids = (data[0] or b"").split()
-    chosen = ids[-limit:][::-1]
+    try:
+        ids.sort(key=lambda x: int(x))
+    except ValueError:
+        pass
+    newest = ids[::-1]
+    offset = max(0, int(offset or 0))
+    chosen = newest[offset:offset + limit]
     messages = []
     # Fetch displayed headers, first body part and flags for all UIDs in a
     # single round trip. Servers that do not echo every UID are covered by a
@@ -740,7 +803,7 @@ def _list_messages_in(client, folder, limit):
                 date_iso = parsedate_to_datetime(date_str).isoformat() if date_str else None
             except Exception:
                 date_iso = date_str
-            preview = body_of(msg).strip()[:200]
+            preview = _summary_snippet(msg)
             messages.append({
                 "uid": uid.decode(),
                 "from": dec(msg.get("From")),
@@ -752,19 +815,20 @@ def _list_messages_in(client, folder, limit):
             })
         except Exception:
             continue
-    return {"ok": True, "messages": messages, "total": len(ids)}
+    return {"ok": True, "messages": messages, "total": len(ids),
+            "hasMore": offset + len(chosen) < len(ids)}
 
 
 def op_list_messages(req):
     acc = req["account"]
     folder = req.get("folder") or "INBOX"
-    limit = max(1, min(int(req.get("limit") or 20), 100))
+    limit = max(1, min(int(req.get("limit") or 100), 200))
     try:
         client = imap_connect(acc)
     except Exception as exc:
         return fail_result(exc)
     try:
-        return _list_messages_in(client, folder, limit)
+        return _list_messages_in(client, folder, limit, req.get("offset") or 0)
     finally:
         _imap_close(client)
 
